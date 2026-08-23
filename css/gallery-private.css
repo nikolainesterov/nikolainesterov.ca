@@ -42,6 +42,12 @@
   margin-top: 1.5rem;
   font-size: 0.85rem; color: var(--text-muted);
 }
+.pg-hero-expiry {
+  margin-top: 0.5rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
 .pg-credit-link {
   color: var(--gold);
   text-decoration: underline;

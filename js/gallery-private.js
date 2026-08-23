@@ -91,6 +91,14 @@
         d.toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' });
     }
 
+    if (data.expires) {
+      var expiryDate = new Date(data.expires + 'T00:00:00');
+      var expiryEl = document.getElementById('pgExpiry');
+      expiryEl.textContent = 'Expires on ' +
+        expiryDate.toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' });
+      expiryEl.style.display = 'block';
+    }
+
     if (data.hero) {
       var heroBg  = document.getElementById('pgHeroBg');
       var heroImg = new Image();
