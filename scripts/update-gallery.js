@@ -158,11 +158,34 @@ async function main() {
 
   console.log(`✅  Found: "${existing.title}" (${existing.date})\n`);
 
+  const { updateExpiry } = await prompts({
+    type: 'confirm',
+    name: 'updateExpiry',
+    message: `Update the expiry date? (currently: ${existing.expires || 'none set'})`,
+    initial: false
+  });
+
+  let expires = existing.expires || null;
+
+  if (updateExpiry) {
+    const { newExpires } = await prompts({
+      type: 'text',
+      name: 'newExpires',
+      message: 'New expiry date (YYYY-MM-DD), or leave blank to remove expiry entirely:',
+      validate: (val) => (!val || /^\d{4}-\d{2}-\d{2}$/.test(val)) ? true : 'Use format YYYY-MM-DD or leave blank'
+    });
+    expires = newExpires || null;
+  }
+
   const { mode } = await prompts({
     type: 'select',
     name: 'mode',
     message: 'How would you like to update this gallery?',
     choices: [
+      {
+        title: 'Update hero image only  (fastest — no photo re-upload, no rezip)',
+        value: 'hero-only'
+      },
       {
         title: 'Add new only  (fast — skips unchanged files, just adds new ones)',
         value: 'merge'
@@ -175,6 +198,48 @@ async function main() {
   });
 
   if (!mode) { console.log('\nCancelled.\n'); return; }
+
+  /* ═══════════════════════════════════════════════════════
+     HERO-ONLY MODE — separate lightweight path, exits early
+  ═══════════════════════════════════════════════════════ */
+  if (mode === 'hero-only') {
+    const { heroPath: newHeroPath } = await prompts({
+      type: 'text',
+      name: 'heroPath',
+      message: 'Path to the new hero image file:',
+      validate: (val) => fs.existsSync(val) ? true : 'That file does not exist.'
+    });
+
+    if (!newHeroPath) { console.log('\nCancelled.\n'); return; }
+
+    const resolvedHeroPath = path.resolve(newHeroPath);
+    const heroFilename = path.basename(resolvedHeroPath);
+    const prefix = `galleries/${slug}`;
+
+    console.log(`\n⬆️   Uploading new hero image (${heroFilename})...`);
+    const heroBytes = await uploadFile(resolvedHeroPath, `${prefix}/${heroFilename}`);
+    console.log(`    done — ${formatBytes(heroBytes)}`);
+
+    const updatedJson = { ...existing, hero: heroFilename };
+
+    console.log('📝  Updating gallery.json...');
+    await uploadBuffer(
+      Buffer.from(JSON.stringify(updatedJson, null, 2)),
+      `${prefix}/gallery.json`,
+      'application/json'
+    );
+
+    console.log('\n✅  Hero image updated — link is unchanged:\n');
+    console.log('   https://nikolainesterov.ca/gallery/?g=' + slug + '\n');
+
+    if (existing.hero && existing.hero !== heroFilename) {
+      console.log(`   ℹ️  Note: the old hero file ("${existing.hero}") is still sitting in R2,`);
+      console.log('      just no longer referenced. Safe to ignore, or delete it manually');
+      console.log('      from the bucket if you want to tidy up.\n');
+    }
+
+    return;
+  }
 
   const answers = await prompts([
     {
@@ -294,6 +359,7 @@ async function main() {
   /* ── Update gallery.json ── */
   const updatedJson = {
     ...existing,
+    expires,
     photos: socialFiles.map((file) => {
       const dims = photoDimensions[file] || {};
       const entry = { file };
@@ -319,6 +385,7 @@ async function main() {
 
   console.log(`\n✅  Gallery updated successfully (${mode === 'merge' ? 'add new only' : 'full refresh'}) — link is unchanged:\n`);
   console.log('   https://nikolainesterov.ca/gallery/?g=' + slug + '\n');
+  console.log('   Expiry: ' + (expires || 'none') + '\n');
 }
 
 main().catch((err) => {
