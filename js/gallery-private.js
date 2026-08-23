@@ -81,8 +81,8 @@
     document.getElementById('pgLoading').style.display = 'none';
     document.getElementById('pgYear').textContent = new Date().getFullYear();
 
-    /* Hero */
-    document.title = data.title + ' - Private Gallery';
+    /* Hero text */
+    document.title = data.title + ' — Private Gallery — Nikolai Nesterov';
     document.getElementById('pgTitle').textContent = data.title;
 
     if (data.date) {
@@ -99,21 +99,13 @@
       expiryEl.style.display = 'block';
     }
 
-    if (data.hero) {
-      var heroBg  = document.getElementById('pgHeroBg');
-      var heroImg = new Image();
-      heroImg.src = '/galleries/' + slug + '/' + data.hero;
-      heroImg.alt = data.title;
-      heroImg.onload = function () { heroBg.appendChild(heroImg); };
-    }
-
-    /* Toolbar */
+    /* Toolbar — shows immediately, doesn't depend on any images */
     document.getElementById('pgToolbar').style.display = 'block';
     document.getElementById('pgDownloadAllBtn').addEventListener('click', openDownloadAllModal);
     document.getElementById('pgFavToggle').addEventListener('click', toggleFavsFilter);
     updateFavCount();
 
-    /* Photos list */
+    /* Photos list (data only — no network requests yet) */
     photos = (data.photos || []).map(function (p, idx) {
       return {
         file: typeof p === 'string' ? p : p.file,
@@ -123,15 +115,12 @@
       };
     });
 
-    /* Show pulsing-dot loading indicator while dimensions are probed */
+    /* Show the pulsing-dot loader in the grid area right away, so
+       there's visible activity below the hero while it loads. */
     document.getElementById('pgGrid').innerHTML =
       '<div class="jg-loading"><span></span><span></span><span></span></div>';
 
-    loadDimensions(photos, function () {
-      buildGrid();
-    });
-
-    /* Download-all modal content */
+    /* Download-all modal content (no network) */
     setupDownloadAllModal(data);
 
     /* Resize handling */
@@ -140,6 +129,45 @@
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(buildGrid, 150);
     });
+
+    /* ── Load the hero image FIRST. Only once it's done (loaded,
+       failed, or timed out) do we start requesting the gallery
+       photos — so the hero gets full bandwidth priority and always
+       appears before the grid starts populating. ── */
+    loadHero(data, function () {
+      loadDimensions(photos, function () {
+        buildGrid();
+      });
+    });
+  }
+
+  function loadHero(data, done) {
+    if (!data.hero) { done(); return; }
+
+    var heroBg = document.getElementById('pgHeroBg');
+    var heroImg = new Image();
+    var finished = false;
+
+    function finish() {
+      if (finished) return;
+      finished = true;
+      done();
+    }
+
+    heroImg.alt = data.title;
+    if ('fetchPriority' in heroImg) heroImg.fetchPriority = 'high';
+
+    heroImg.onload = function () {
+      heroBg.appendChild(heroImg);
+      finish();
+    };
+    heroImg.onerror = finish;
+
+    heroImg.src = '/galleries/' + slug + '/' + data.hero;
+
+    /* Safety net — never let a slow/broken hero block the gallery
+       from loading forever. */
+    setTimeout(finish, 2500);
   }
 
   /* ════════════════════════════════════════════════════════
@@ -423,15 +451,6 @@
   var lbFavBtn    = document.getElementById('pgLbFav');
   var lbDlBtn     = document.getElementById('pgLbDownload');
   var lbDlMenu    = document.getElementById('pgLbDownloadMenu');
-  var lbWrap      = lb ? lb.querySelector('.lb-img-wrap') : null;
-
-  var zoomCtrl = (window.NNLightboxZoom && lbWrap)
-    ? window.NNLightboxZoom.attach(lbImg, lbWrap, {
-        onZoomChange: function (isZoomed) {
-          lb.classList.toggle('zoomed-in', isZoomed);
-        }
-      })
-    : { isZoomed: function () { return false; }, reset: function () {}, onImageChange: function () {} };
 
   function activeList() {
     return showFavsOnly ? photos.filter(isFavorite) : photos;
@@ -449,15 +468,12 @@
     lb.classList.remove('open');
     document.body.style.overflow = '';
     lbDlMenu.classList.remove('open');
-    zoomCtrl.reset();
     setTimeout(function () { if (!lb.classList.contains('open')) lbImg.src = ''; }, 350);
   }
   function updateLightbox() {
     var list = activeList();
     var photo = list[currentIndex];
     if (!photo) return;
-
-    zoomCtrl.reset();
 
     lbImg.src = '';
     lbImg.alt = photo.file;
@@ -516,22 +532,6 @@
     var dx = e.changedTouches[0].clientX - touchStartX;
     if (Math.abs(dx) > 50) { dx < 0 ? next() : prev(); }
   }, { passive: true });
-
-  /* ════════════════════════════════════════════════════════
-     LOADING INDICATOR STYLES (injected once)
-  ════════════════════════════════════════════════════════ */
-  var pgStyle = document.createElement('style');
-  pgStyle.textContent =
-    '.jg-loading{display:flex;align-items:center;justify-content:center;' +
-    'gap:6px;padding:4rem 0;flex-direction:row;}' +
-    '.jg-loading span{display:block;width:6px;height:6px;border-radius:50%;' +
-    'background:var(--gold-dim);animation:jgPulse 1.2s ease-in-out infinite;}' +
-    '.jg-loading span:nth-child(2){animation-delay:0.2s;}' +
-    '.jg-loading span:nth-child(3){animation-delay:0.4s;}' +
-    '@keyframes jgPulse{0%,100%{opacity:0.2;transform:scale(0.8);}' +
-    '50%{opacity:1;transform:scale(1.2);}}' +
-    '@media(max-width:640px){.jg-loading{flex-direction:row!important;}}';
-  document.head.appendChild(pgStyle);
 
   /* ════════════════════════════════════════════════════════
      GO
