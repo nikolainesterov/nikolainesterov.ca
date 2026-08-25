@@ -25,3 +25,6 @@ desktop.ini
 # ── Local test/scratch files ──
 *.tmp
 *.log
+
+# ── private gallery hero preview tool ──
+gallery/hero-preview.html

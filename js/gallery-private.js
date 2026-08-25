@@ -78,6 +78,7 @@
      RENDER HERO + TOOLBAR + GRID
   ════════════════════════════════════════════════════════ */
   function renderGallery(data) {
+    document.body.setAttribute('data-gallery', slug);
     document.getElementById('pgLoading').style.display = 'none';
     document.getElementById('pgYear').textContent = new Date().getFullYear();
 
