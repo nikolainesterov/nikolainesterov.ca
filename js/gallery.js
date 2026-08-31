@@ -65,6 +65,7 @@ var GALLERY_DATA = {
     photos: [
       { src: 'images/gallery/astro/Our Moon.JPG', title: "Our Moon", caption: "Space"},
       { src: 'images/gallery/astro/The Orion Nebula.JPG', title: "The Orion Nebula (M42)", caption: "Deep Space"},
+      { src: 'images/gallery/astro/Lunar Eclipse.JPG', title: "Lunar Exlipse", caption: "August 27, 2026"},
     ]
   },
 
