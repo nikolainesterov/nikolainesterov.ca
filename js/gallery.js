@@ -4,14 +4,15 @@
    HOW TO ADD PHOTOS
    ─────────────────
    1. Copy your image file into the appropriate folder:
-      images/gallery/landscape/  (or portrait, concert, urban, street)
+      images/gallery/landscape/  (or the matching category folder)
 
    2. Add an entry to GALLERY_DATA below in the correct category:
       { src: 'images/gallery/landscape/my-photo.jpg',
         title: 'My Photo Title',
         caption: 'Place, AB' }
 
-   3. Save the file. Done. The gallery rebuilds automatically.
+   3. Save this file and run from the site root: node scripts/thumbnails.js
+      Include the generated js/gallery-thumbnails.js and WebPs with the originals.
 ──────────────────────────────────────────────────────────── */
 
 /* ═══════════════════════════════════════════════════════════
@@ -138,6 +139,12 @@ var GALLERY_DATA = {
 ═══════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
+
+  // The local thumbnail builder reads the exact same ordered list as the browser.
+  if (typeof document === 'undefined') {
+    module.exports = GALLERY_DATA;
+    return;
+  }
  
   /* ── Layout config ── */
   var TARGET_ROW_HEIGHT = 280;  // ideal row height in px
@@ -148,41 +155,58 @@ var GALLERY_DATA = {
   var currentPhotos = [];
   var currentIndex  = 0;
  
-  /* ════════════════════════════════════════════════════════
-     AUTO-DETECT IMAGE DIMENSIONS
-     Loads each image once via a hidden Image object,
-     caches naturalWidth/naturalHeight on the photo entry,
-     then calls the callback when all are ready.
-  ════════════════════════════════════════════════════════ */
-  function loadDimensions(photos, callback) {
-    if (!photos.length) { callback(); return; }
- 
-    /* Skip photos that already have cached dimensions */
-    var pending = photos.filter(function (p) { return !p._w; });
-    if (!pending.length) { callback(); return; }
- 
-    var loaded = 0;
-    function done() {
-      loaded++;
-      if (loaded === pending.length) callback();
+  var activeKey;
+  var gridWidth;
+  var thumbnails = window.GALLERY_THUMBNAILS || {};
+  var imageObserver;
+
+  // Only the current panel can start requests. Defer even setting srcset until
+  // a tile approaches the viewport, since native lazy loading can fetch far ahead.
+  function requestImage(img, visible) {
+    var tile = img.parentElement;
+    var photo = currentPhotos[tile.dataset.idx];
+    var meta = thumbnails[photo.src];
+    img.loading = visible ? 'eager' : 'lazy';
+    img.fetchPriority = visible ? 'high' : 'auto';
+    if (!meta) {
+      // Allow new entries to be previewed before running the generator.
+      img.src = photo.src;
+      return;
     }
- 
-    pending.forEach(function (photo) {
-      var probe = new window.Image();
-      probe.onload = function () {
-        photo._w = probe.naturalWidth  || 3;  /* fallback avoids /0 */
-        photo._h = probe.naturalHeight || 2;
-        done();
-      };
-      probe.onerror = function () {
-        photo._w = 3;  /* broken image — use 3:2 fallback ratio */
-        photo._h = 2;
-        done();
-      };
-      probe.src = photo.src;
+
+    var base = 'images/gallery/thumbnails/' + meta.id + '-';
+    img.srcset = meta.widths.map(function (width) {
+      return base + width + '.webp ' + width + 'w';
+    }).join(', ');
+    img.src = base + meta.widths[0] + '.webp';
+  }
+
+  function loadGrid(grid) {
+    if ('IntersectionObserver' in window) {
+      imageObserver = new IntersectionObserver(function (entries, observer) {
+        if (observer !== imageObserver) return;
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          observer.unobserve(entry.target);
+          requestImage(entry.target, false);
+        });
+      }, { rootMargin: '240px 0px' });
+    }
+
+    // Measure the finished layout once. On phones each tile spans the column,
+    // while desktop widths depend on the other aspect ratios in its row.
+    var images = Array.from(grid.querySelectorAll('.jg-item img'));
+    var rects = images.map(function (img) { return img.getBoundingClientRect(); });
+    images.forEach(function (img, i) {
+      var rect = rects[i];
+      var visible = rect.top < window.innerHeight && rect.bottom > 0;
+      var ratio = img.getAttribute('width') / img.getAttribute('height');
+      img.sizes = Math.ceil(Math.max(rect.width, rect.height * ratio)) + 'px';
+      if (visible || !imageObserver) requestImage(img, visible);
+      else imageObserver.observe(img);
     });
   }
- 
+
   /* ════════════════════════════════════════════════════════
      BUILD NAVIGATION + PANELS
   ════════════════════════════════════════════════════════ */
@@ -223,27 +247,23 @@ var GALLERY_DATA = {
           '<p class="gallery-panel-desc">' + (cat.description || '') + '</p>' +
         '</div>' +
         '<div class="justified-grid" id="jgrid-' + key + '">' +
-          /* Loading indicator shown while dimensions are being probed */
+          /* Keep the existing pulse while the first thumbnails load. */
           '<div class="jg-loading">' +
             '<span></span><span></span><span></span>' +
           '</div>' +
         '</div>';
       panelsEl.appendChild(panel);
- 
-      /* Probe dimensions then build */
-      loadDimensions(cat.photos, function () {
-        buildGrid(key, cat.photos);
-      });
     });
- 
-    if (keys[0]) currentPhotos = GALLERY_DATA[keys[0]].photos;
- 
+
+    showPanel(keys[0]);
+
     /* Re-layout on window resize */
     var resizeTimer;
     window.addEventListener('resize', function () {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(function () {
-        keys.forEach(function (k) { buildGrid(k, GALLERY_DATA[k].photos); });
+        var grid = document.getElementById('jgrid-' + activeKey);
+        if (grid.offsetWidth !== gridWidth) buildGrid(activeKey, currentPhotos);
       }, 150);
     });
   }
@@ -254,6 +274,9 @@ var GALLERY_DATA = {
   function buildGrid(key, photos) {
     var grid = document.getElementById('jgrid-' + key);
     if (!grid) return;
+    if (imageObserver) imageObserver.disconnect();
+    imageObserver = null;
+    gridWidth = grid.offsetWidth;
  
     if (!photos.length) {
       grid.innerHTML =
@@ -268,7 +291,7 @@ var GALLERY_DATA = {
       return;
     }
  
-    var containerW = grid.offsetWidth || grid.parentElement.offsetWidth || 900;
+    var containerW = gridWidth || grid.parentElement.offsetWidth || 900;
  
     /* ── Greedy row packing ── */
     var rows   = [];
@@ -276,8 +299,8 @@ var GALLERY_DATA = {
     var rowSum = 0;
  
     photos.forEach(function (photo, idx) {
-      /* Use cached dimensions; fall back to 3:2 if somehow missing */
-      var ar = (photo._w && photo._h) ? (photo._w / photo._h) : 1.5;
+      var meta = thumbnails[photo.src];
+      var ar = meta ? meta.width / meta.height : 1.5;
       rowBuf.push({ photo: photo, ar: ar, idx: idx });
       rowSum += ar;
  
@@ -293,7 +316,16 @@ var GALLERY_DATA = {
     }
  
     /* ── Render rows ── */
+    var spinner = grid.querySelector('.jg-loading');
     grid.innerHTML = '';
+    function hideSpinner() {
+      if (spinner) { spinner.remove(); spinner = null; }
+    }
+    if (spinner) {
+      grid.style.position = 'relative';
+      spinner.style.cssText = 'position:absolute;inset:0 0 auto;z-index:1;pointer-events:none;';
+      grid.appendChild(spinner);
+    }
  
     rows.forEach(function (row) {
       var totalGap = GAP * (row.items.length - 1);
@@ -326,16 +358,26 @@ var GALLERY_DATA = {
           'background:var(--surface);';
  
         var img = document.createElement('img');
-        img.src       = item.photo.src;
+        var meta = thumbnails[item.photo.src];
+        img.width = meta ? meta.width : 3;
+        img.height = meta ? meta.height : 2;
         img.alt       = item.photo.title || '';
-        img.loading   = 'eager';
         img.draggable = false;
         img.style.cssText =
           'width:100%; height:100%; object-fit:cover; display:block;' +
           'transition:transform 0.55s cubic-bezier(0.25,0.46,0.45,0.94), filter 0.4s;' +
           '-webkit-user-drag:none; user-select:none; pointer-events:none;';
  
+        // Keep the same aspect ratio before and after decoding rounded WebP sizes.
+        img.style.aspectRatio = img.width + ' / ' + img.height;
+        img.addEventListener('load', hideSpinner, { once: true });
         img.addEventListener('error', function () {
+          if (img.hasAttribute('srcset') && wrap.isConnected) {
+            img.src = item.photo.src;
+            img.removeAttribute('srcset');
+            return;
+          }
+          hideSpinner();
           wrap.innerHTML =
             '<div style="width:100%;height:100%;display:flex;align-items:center;' +
             'justify-content:center;">' +
@@ -379,21 +421,24 @@ var GALLERY_DATA = {
  
       grid.appendChild(rowEl);
     });
+    loadGrid(grid);
   }
  
   /* ════════════════════════════════════════════════════════
      PANEL SWITCHING
   ════════════════════════════════════════════════════════ */
   function showPanel(key) {
-    document.querySelectorAll('.gallery-panel').forEach(function (p) {
-      p.classList.remove('active');
-    });
+    if (key === activeKey) return;
+    if (activeKey) {
+      document.getElementById('panel-' + activeKey).classList.remove('active');
+      document.getElementById('jgrid-' + activeKey).replaceChildren();
+    }
+    activeKey = key;
     var panel = document.getElementById('panel-' + key);
     if (panel) {
       panel.classList.add('active');
       currentPhotos = GALLERY_DATA[key].photos;
-      /* Re-layout in case container was hidden before */
-      setTimeout(function () { buildGrid(key, GALLERY_DATA[key].photos); }, 50);
+      buildGrid(key, currentPhotos);
     }
   }
  
@@ -486,6 +531,8 @@ var GALLERY_DATA = {
 
     lbImg.src = '';
     lbImg.alt = photo.title || '';
+    lbImg.fetchPriority = 'high';
+    lbImg.onload = function () { zoomCtrl.onImageChange(); };
     lbImg.src = photo.src;
     if (lbTitle)   lbTitle.textContent   = photo.title    || '';
     if (lbMeta)    lbMeta.textContent    = photo.caption || '';

@@ -5,6 +5,7 @@
   "description": "Local script to create private client photo galleries for nikolainesterov.ca",
   "type": "commonjs",
   "scripts": {
+    "thumbnails": "node thumbnails.js",
     "create-gallery": "node create-gallery.js",
     "update-gallery": "node update-gallery.js"
   },
@@ -14,5 +15,8 @@
     "dotenv": "^16.4.5",
     "image-size": "^1.1.1",
     "prompts": "^2.4.2"
+  },
+  "devDependencies": {
+    "sharp": "0.35.6"
   }
 }
