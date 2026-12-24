@@ -20,13 +20,83 @@
   var TARGET_ROW_HEIGHT = 280;
   var GAP               = 6;
   var LAST_ROW_MAX      = 0.75;
+  var MAX_DOWNLOADS     = 2;
+  var MAX_CACHED        = 10;
+  var PIXEL_BUDGET      = 24 * 1024 * 1024;
 
   /* ── State ── */
-  var slug          = null;
-  var photos        = [];       // enriched photo objects with _w/_h
-  var currentIndex  = 0;
-  var showFavsOnly  = false;
-  var favKey        = null;     // localStorage key, set once slug is known
+  var slug;
+  var photos = [];
+  var list = [];                      // Current grid order, including the favorites filter
+  var showFavsOnly = false;
+  var favKey;
+  var favorites = new Set();          // Filenames only
+  var stopped = false;
+  var lifetime = new AbortController();
+  var hero = {};
+  var expiryTimer, resizeTimer;
+  var gridObserver;
+  var inView = new Set();
+  var images = new Map();             // One social request and decoded node per photo
+  var running = 0;
+  var selected = null;                // Target of the latest navigation gesture
+  var displayed = null;               // Owner of the visible caption and actions
+  var nearby = [];
+  var closeTimer, settleTimer, lastStep;
+
+  async function privateRequest(path, options) {
+    if (stopped) throw new Error('Gallery closed');
+    var response = await fetch('/galleries/' + slug + '/' + path, {
+      cache: 'no-store', signal: lifetime.signal, ...options
+    });
+    if (response.status === 410) stopGallery();
+    if (stopped || !response.ok) {
+      var error = new Error('Gallery request failed');
+      error.status = response.status;
+      throw error;
+    }
+    return response;
+  }
+
+  function stopGallery() {
+    if (stopped) return;
+    stopped = true;
+    lifetime.abort();
+    clearInterval(expiryTimer);
+    clearTimeout(resizeTimer);
+    if (gridObserver) gridObserver.disconnect();
+    closeLightbox(true);
+    closeDownloadAllModal();
+    images.forEach(release);
+    images.clear();
+    inView.clear();
+    release(hero);
+    photos = [];
+    list = [];
+    document.getElementById('pgGrid').replaceChildren();
+    document.getElementById('pgHeroBg').replaceChildren();
+    document.getElementById('pgTitle').textContent = '';
+    document.getElementById('pgToolbar').style.display = 'none';
+    document.getElementById('pgEmptyFavs').style.display = 'none';
+    document.getElementById('pgModalSocial').removeAttribute('href');
+    document.getElementById('pgModalOriginal').removeAttribute('href');
+    document.title = 'Private Gallery — Nikolai Nesterov Photography';
+    showState('pgExpired');
+  }
+
+  // An already decoded image won't trigger another HTTP response. Recheck the
+  // manifest on open, on return to the tab and at the end of the gallery day.
+  function checkAccess() {
+    if (!stopped) privateRequest('gallery.json', { method: 'HEAD' }).catch(function () {
+      // A transient network failure is not evidence of expiry.
+    });
+  }
+
+  function galleryDay() {
+    return new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+  }
 
   /* ════════════════════════════════════════════════════════
      INIT
@@ -42,23 +112,26 @@
 
     favKey = 'nn-gallery-favs-' + slug;
 
-    fetch('/galleries/' + slug + '/gallery.json', { cache: 'no-store' })
-      .then(function (res) {
-        if (res.status === 410) return showState('pgExpired');
-        if (res.status === 404) return showState('pgNotFound');
-        if (!res.ok) throw new Error('Gallery unavailable');
-        return res.json().then(function (data) {
-          // During rollout or rollback only. The new Worker owns the cutoff.
-          if (data.expires && res.headers.get('X-Gallery-Expiry') !== 'enforced') {
-            var today = new Intl.DateTimeFormat('sv-SE', {
-              timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit'
-            }).format(new Date());
-            if (today > data.expires) return showState('pgExpired');
-          }
-          renderGallery(data);
+    favorites = new Set(getFavs());
+    privateRequest('gallery.json')
+      .then(async function (res) {
+        var data = await res.json();
+        if (stopped) return;
+        if (data.expires && res.headers.get('X-Gallery-Expiry') !== 'enforced' &&
+            galleryDay() > data.expires) return stopGallery();
+        if (data.expires) {
+          expiryTimer = setInterval(function () {
+            if (galleryDay() > data.expires) checkAccess();
+          }, 60000);
+        }
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden) checkAccess();
         });
+        renderGallery(data);
       })
-      .catch(function () {
+      .catch(function (error) {
+        if (stopped) return;
+        if (error.status === 404) return showState('pgNotFound');
         var state = document.getElementById('pgNotFound');
         state.querySelector('.pg-state-title').textContent = 'Gallery temporarily unavailable';
         state.querySelector('.pg-state-sub').textContent = 'Please try again in a few minutes.';
@@ -111,6 +184,14 @@
     document.getElementById('pgToolbar').style.display = 'block';
     document.getElementById('pgDownloadAllBtn').addEventListener('click', openDownloadAllModal);
     document.getElementById('pgFavToggle').addEventListener('click', toggleFavsFilter);
+    // Keep the in-memory set in sync if the same gallery is open in two tabs.
+    window.addEventListener('storage', function (event) {
+      if (stopped || (event.key !== null && event.key !== favKey)) return;
+      favorites = new Set(getFavs());
+      updateFavCount();
+      if (showFavsOnly) return refreshFilteredGrid();
+      photos.forEach(updateFavoriteButtons);
+    });
     updateFavCount();
 
     /* Photos list (data only — no network requests yet) */
@@ -132,72 +213,187 @@
     setupDownloadAllModal(data);
 
     /* Resize handling */
-    var resizeTimer;
-    window.addEventListener('resize', function () {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(buildGrid, 150);
-    });
+    window.addEventListener('resize', scheduleLayout);
 
-    /* ── Load the hero image FIRST. Only once it's done (loaded,
-       failed, or timed out) do we start requesting the gallery
-       photos — so the hero gets full bandwidth priority and always
-       appears before the grid starts populating. ── */
-    loadHero(data, function () {
-      loadDimensions(photos, function () {
-        buildGrid();
-      });
+    /* Hero first, with the existing timeout for slow responses. */
+    if (!data.hero) return buildGrid();
+    var timeout = setTimeout(buildGrid, 2500);
+    loadImage(hero, encodeURIComponent(data.hero), data.title, 'high').then(function () {
+      if (!stopped) document.getElementById('pgHeroBg').appendChild(hero.img);
+    }).catch(function () {
+      release(hero);
+    }).finally(function () {
+      clearTimeout(timeout);
+      if (!stopped && !gridObserver) buildGrid();
     });
   }
 
-  function loadHero(data, done) {
-    if (!data.hero) { done(); return; }
+  /* ── In-memory social images, shared by the grid and the lightbox ── */
+  async function loadImage(entry, path, alt, priority, photo) {
+    entry.state = 'loading';
+    if (!entry.url) {
+      entry.controller = new AbortController();
+      var response = await privateRequest(path, { signal: entry.controller.signal, priority: priority });
+      var blob = await response.blob();
+      if (stopped || entry.controller.signal.aborted) return;
+      entry.url = URL.createObjectURL(blob);
+    }
+    if (photo && !shouldDecode(photo)) {
+      entry.state = 'buffered';
+      return;
+    }
+    entry.img = new Image();
+    entry.img.alt = alt;
+    entry.img.draggable = false;
+    entry.img.src = entry.url;
+    await entry.img.decode();
+    entry.state = 'ready';
+  }
 
-    var heroBg = document.getElementById('pgHeroBg');
-    var heroImg = new Image();
-    var finished = false;
+  function release(entry) {
+    if (entry.controller) entry.controller.abort();
+    if (entry.img) entry.img.removeAttribute('src');
+    if (entry.url) URL.revokeObjectURL(entry.url);
+    entry.img = entry.url = null;
+  }
 
-    function finish() {
-      if (finished) return;
-      finished = true;
-      done();
+  function fillTile(photo, entry) {
+    if (entry.state === 'ready' && photo.tile && inView.has(photo) && photo.tile.src !== entry.url) {
+      photo.tile.src = entry.url;
+    }
+  }
+
+  async function loadSocial(photo) {
+    var entry = images.get(photo) || {};
+    images.set(photo, entry);
+    running++;
+    try {
+      await loadImage(entry, 'social/' + encodeURIComponent(photo.file), photo.file,
+        photo === selected ? 'high' : selected ? 'low' : 'auto', photo);
+      if (images.get(photo) !== entry || stopped || entry.state !== 'ready') return;
+      // Legacy manifests omit dimensions. Measure only photos actually in
+      // demand, using the same download that will populate the grid.
+      if (!photo._w || !photo._h) {
+        photo._w = entry.img.naturalWidth;
+        photo._h = entry.img.naturalHeight;
+        scheduleLayout();
+      }
+    } catch (error) {
+      release(entry);
+      if (images.get(photo) === entry) entry.state = 'failed';
+    } finally {
+      running--;
+      syncImages();
+    }
+  }
+
+  function pixels(photo) {
+    return photo._w * photo._h || 2000000;
+  }
+
+  // Fetch all five neighbors even for oversized social exports. Keep the
+  // farthest ones compressed until they fit the decoded pixel budget.
+  function shouldDecode(photo) {
+    if (photo === selected || photo === displayed || inView.has(photo)) return true;
+    var remaining = PIXEL_BUDGET;
+    for (var neighbor of nearby) {
+      remaining -= pixels(neighbor);
+      if (neighbor === photo) return remaining >= 0;
+    }
+    return true; // Recent entries already passed lightboxCache's budget check.
+  }
+
+  // Only the directional window initiates work. Keep a few recent results
+  // for reversals without letting a long browsing session grow the cache.
+  function lightboxCache() {
+    var keep = new Set(nearby);
+    if (displayed) keep.add(displayed);
+    var remaining = PIXEL_BUDGET;
+    keep.forEach(function (photo) { remaining -= pixels(photo); });
+    for (var photo of Array.from(images.keys()).reverse()) {
+      if (keep.size >= MAX_CACHED || remaining <= 0) break;
+      if (keep.has(photo) || inView.has(photo) || images.get(photo).state === 'failed') continue;
+      if (showFavsOnly && !isFavorite(photo)) continue;
+      if (pixels(photo) > remaining) continue;
+      keep.add(photo);
+      remaining -= pixels(photo);
+    }
+    return keep;
+  }
+
+  function syncImages() {
+    if (stopped) return;
+    var keep = selected ? lightboxCache() : inView;
+    var current = images.get(selected);
+    var pending = [];
+
+    // Abort obsolete jobs first. They count against the two slots until
+    // their promises settle, even during rapid reversals.
+    images.forEach(function (entry, photo) {
+      if (!keep.has(photo) && !inView.has(photo) && photo !== displayed) {
+        images.delete(photo);
+        release(entry);
+      } else {
+        if (entry.state === 'ready' && !shouldDecode(photo)) {
+          entry.img.removeAttribute('src');
+          entry.img = null;
+          entry.state = 'buffered';
+        }
+        fillTile(photo, entry);
+        if (entry.state === 'loading') pending.push(photo);
+      }
+    });
+
+    if (selected) {
+      if (current?.state === 'ready') displayPhoto(selected, current.img);
+      else if (current?.state === 'failed') showImageError();
+      else {
+        if (current?.state === 'loading' || (settleTimer && !current)) return;
+        // A jump can put the new selection behind two speculative requests.
+        if (pending.length >= MAX_DOWNLOADS) {
+          var last = pending.find(function (p) { return !nearby.includes(p); }) ||
+            nearby.slice().reverse().find(function (p) { return pending.includes(p); });
+          release(images.get(last));
+          images.delete(last);
+        }
+        if (running < MAX_DOWNLOADS) loadSocial(selected);
+        return;
+      }
     }
 
-    heroImg.alt = data.title;
-    if ('fetchPriority' in heroImg) heroImg.fetchPriority = 'high';
-
-    heroImg.onload = function () {
-      heroBg.appendChild(heroImg);
-      finish();
-    };
-    heroImg.onerror = finish;
-
-    heroImg.src = '/galleries/' + slug + '/' + encodeURIComponent(data.hero);
-
-    /* Safety net — never let a slow/broken hero block the gallery
-       from loading forever. */
-    setTimeout(finish, 2500);
+    if (settleTimer) return;
+    for (var photo of selected ? nearby : inView) {
+      if (running >= MAX_DOWNLOADS) break;
+      var entry = images.get(photo);
+      if (!entry || (entry.state === 'buffered' && shouldDecode(photo))) loadSocial(photo);
+    }
   }
 
-  /* ════════════════════════════════════════════════════════
-     AUTO DIMENSION DETECTION (same technique as public gallery)
-  ════════════════════════════════════════════════════════ */
-  function loadDimensions(list, callback) {
-    var pending = list.filter(function (p) { return !p._w; });
-    if (!pending.length) { callback(); return; }
+  function scheduleLayout() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(buildGrid, 150);
+  }
 
-    var loaded = 0;
-    function done() { loaded++; if (loaded === pending.length) callback(); }
-
-    pending.forEach(function (p) {
-      var probe = new Image();
-      probe.onload = function () {
-        p._w = probe.naturalWidth  || 3;
-        p._h = probe.naturalHeight || 2;
-        done();
-      };
-      probe.onerror = function () { p._w = 3; p._h = 2; done(); };
-      probe.src = '/galleries/' + slug + '/social/' + encodeURIComponent(p.file);
+  function observeGrid(grid) {
+    if (gridObserver) gridObserver.disconnect();
+    inView.forEach(function (photo) {
+      if (!photo.tile) inView.delete(photo);
+      else if (images.has(photo)) fillTile(photo, images.get(photo));
     });
+    gridObserver = new IntersectionObserver(function (changes, observer) {
+      if (stopped || observer !== gridObserver) return;
+      changes.forEach(function (change) {
+        var photo = photos[Number(change.target.dataset.idx)];
+        if (change.isIntersecting) inView.add(photo);
+        else {
+          inView.delete(photo);
+          photo.tile.removeAttribute('src');
+        }
+      });
+      syncImages();
+    }, { rootMargin: '160px 0px' });
+    grid.querySelectorAll('.jg-item').forEach(function (tile) { gridObserver.observe(tile); });
+    if (!selected) syncImages();
   }
 
   /* ════════════════════════════════════════════════════════
@@ -206,15 +402,16 @@
   function buildGrid() {
     var grid = document.getElementById('pgGrid');
     var emptyFavs = document.getElementById('pgEmptyFavs');
-    if (!grid) return;
-
-    var list = showFavsOnly ? photos.filter(isFavorite) : photos;
+    if (!grid || stopped) return;
+    photos.forEach(function (photo) { photo.tile = null; });
+    list = showFavsOnly ? photos.filter(isFavorite) : photos;
 
     grid.innerHTML = '';
     emptyFavs.style.display = 'none';
 
     if (!list.length) {
       if (showFavsOnly) emptyFavs.style.display = 'block';
+      observeGrid(grid);
       return;
     }
 
@@ -261,9 +458,8 @@
           'width:' + imgW + 'px; height:' + Math.floor(rowH) + 'px; background:var(--surface);';
 
         var img = document.createElement('img');
-        img.src = '/galleries/' + slug + '/social/' + encodeURIComponent(photo.file);
+        photo.tile = img;
         img.alt = photo.file;
-        img.loading = 'lazy';
         img.draggable = false;
         img.style.cssText =
           'width:100%; height:100%; object-fit:cover; display:block;' +
@@ -290,6 +486,7 @@
           '<button data-type="social">Social Media</button>' +
           '<button data-type="original">Original Resolution</button>';
 
+        markFavorite(actions.querySelector('.pg-fav-btn'), isFavorite(photo));
         wrap.appendChild(img);
         wrap.appendChild(actions);
         wrap.appendChild(downloadMenu);
@@ -301,6 +498,7 @@
 
       grid.appendChild(rowEl);
     });
+    observeGrid(grid);
   }
 
   /* ════════════════════════════════════════════════════════
@@ -321,7 +519,7 @@
 
   /* Disable right-click on gallery images */
   document.addEventListener('contextmenu', function (e) {
-    if (e.target.closest('.jg-item') || e.target.id === 'lbImg') e.preventDefault();
+    if (e.target.closest('.jg-item, .lb-img-wrap')) e.preventDefault();
   });
 
   /* ════════════════════════════════════════════════════════
@@ -334,9 +532,6 @@
     if (favBtn) {
       e.stopPropagation();
       toggleFavorite(favBtn.dataset.file);
-      favBtn.classList.toggle('active');
-      updateFavCount();
-      if (showFavsOnly) buildGrid();
       return;
     }
 
@@ -380,46 +575,89 @@
   ════════════════════════════════════════════════════════ */
   function getFavs() {
     try {
-      return JSON.parse(localStorage.getItem(favKey) || '[]');
+      var files = JSON.parse(localStorage.getItem(favKey) || '[]');
+      return Array.isArray(files) ? files : [];
     } catch (e) { return []; }
   }
-  function setFavs(list) {
-    try { localStorage.setItem(favKey, JSON.stringify(list)); } catch (e) {}
-  }
   function isFavorite(photo) {
-    return getFavs().indexOf(photo.file) !== -1;
+    return favorites.has(photo.file);
   }
+
+  function markFavorite(button, active) {
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', active);
+  }
+
   function toggleFavorite(file) {
-    var favs = getFavs();
-    var i = favs.indexOf(file);
-    if (i === -1) favs.push(file); else favs.splice(i, 1);
-    setFavs(favs);
+    if (stopped) return;
+    var removing = favorites.has(file);
+    if (removing) favorites.delete(file);
+    else favorites.add(file);
+    try { localStorage.setItem(favKey, JSON.stringify(Array.from(favorites))); } catch (e) {}
+    updateFavCount();
+
+    if (showFavsOnly) return refreshFilteredGrid();
+    var photo = photos.find(function (p) { return p.file === file; });
+    if (photo) updateFavoriteButtons(photo);
   }
+
+  function updateFavoriteButtons(photo) {
+    var active = isFavorite(photo);
+    if (displayed === photo) markFavorite(lbFavBtn, active);
+    if (photo.tile) markFavorite(photo.tile.parentNode.querySelector('.pg-fav-btn'), active);
+  }
+
+  function refreshFilteredGrid() {
+    // Remove the photo the visitor was actually viewing, even if a newer
+    // navigation target is still downloading.
+    var previous = displayed || selected;
+    var index = list.indexOf(previous);
+    buildGrid();
+    if (!selected) return;
+    if (!list.length) return closeLightbox(true);
+    var retained = list.indexOf(previous);
+    if (displayed) {
+      markFavorite(lbFavBtn, retained >= 0);
+      lbFavBtn.disabled = lbDlBtn.disabled = retained < 0;
+      if (retained >= 0) lbCounter.textContent = (retained + 1) + ' / ' + list.length;
+    }
+    selectPhoto(retained >= 0 ? retained : Math.max(0, Math.min(index, list.length - 1)), 1);
+  }
+
   function updateFavCount() {
-    var count = getFavs().length;
     var el = document.getElementById('pgFavCount');
-    if (el) el.textContent = count ? count : '';
+    el.textContent = favorites.size || '';
   }
+
   function toggleFavsFilter() {
+    if (stopped) return;
+    if (selected) closeLightbox(true);
     showFavsOnly = !showFavsOnly;
-    var btn = document.getElementById('pgFavToggle');
-    btn.classList.toggle('active', showFavsOnly);
-    btn.setAttribute('aria-pressed', showFavsOnly);
+    markFavorite(document.getElementById('pgFavToggle'), showFavsOnly);
     buildGrid();
   }
 
-  /* ════════════════════════════════════════════════════════
-     DOWNLOAD (individual photo)
-  ════════════════════════════════════════════════════════ */
+  /* Check expiry only on an explicit download. Keep large files and ZIPs
+     streaming through the browser's normal attachment handling. */
+  async function download(path, file) {
+    if (stopped) return;
+    try {
+      await privateRequest(path, { method: 'HEAD' });
+      if (stopped) return;
+      var a = document.createElement('a');
+      a.href = '/galleries/' + slug + '/' + path;
+      a.download = file;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (error) {
+      if (!stopped) window.alert('Download unavailable. Please try again.');
+    }
+  }
+
   function downloadPhoto(file, type) {
-    var folder = (type === 'original') ? 'original' : 'social';
-    var url = '/galleries/' + slug + '/' + folder + '/' + encodeURIComponent(file) + '?download=1';
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = file;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    var folder = type === 'original' ? 'original' : 'social';
+    download(folder + '/' + encodeURIComponent(file) + '?download=1', file);
   }
 
   /* ════════════════════════════════════════════════════════
@@ -429,8 +667,14 @@
     var socialLink = document.getElementById('pgModalSocial');
     var originalLink = document.getElementById('pgModalOriginal');
 
-    socialLink.href = '/galleries/' + slug + '/downloads/social-all.zip';
-    originalLink.href = '/galleries/' + slug + '/downloads/original-all.zip';
+    [socialLink, originalLink].forEach(function (link, index) {
+      var file = index ? 'original-all.zip' : 'social-all.zip';
+      link.href = '/galleries/' + slug + '/downloads/' + file;
+      link.addEventListener('click', function (e) {
+        e.preventDefault();
+        download('downloads/' + file, file);
+      });
+    });
 
     var counts = data.counts || {};
     var sizes  = data.sizes  || {};
@@ -442,6 +686,7 @@
   }
 
   function openDownloadAllModal() {
+    if (stopped) return;
     document.getElementById('pgModalOverlay').classList.add('open');
   }
   function closeDownloadAllModal() {
@@ -456,7 +701,8 @@
      LIGHTBOX
   ════════════════════════════════════════════════════════ */
   var lb          = document.getElementById('lightbox');
-  var lbImg       = document.getElementById('lbImg');
+  var frame       = document.getElementById('pgLbFrame');
+  var lbError     = document.getElementById('pgLbError');
   var lbTitle     = document.getElementById('lbTitle');
   var lbCounter   = document.getElementById('lbCounter');
   var lbFavBtn    = document.getElementById('pgLbFav');
@@ -465,61 +711,123 @@
   var lbWrap      = lb ? lb.querySelector('.lb-img-wrap') : null;
 
   var zoomCtrl = (window.NNLightboxZoom && lbWrap)
-    ? window.NNLightboxZoom.attach(lbImg, lbWrap, {
+    ? window.NNLightboxZoom.attach(frame, lbWrap, {
         onZoomChange: function (isZoomed) {
           lb.classList.toggle('zoomed-in', isZoomed);
         }
       })
     : { isZoomed: function () { return false; }, reset: function () {}, onImageChange: function () {} };
 
-  function activeList() {
-    return showFavsOnly ? photos.filter(isFavorite) : photos;
-  }
-
   function openLightbox(photoIdx) {
-    var list = activeList();
-    var pos = list.findIndex(function (p) { return p.idx === photoIdx; });
-    currentIndex = pos === -1 ? 0 : pos;
-    updateLightbox();
+    var index = list.indexOf(photos[photoIdx]);
+    if (stopped || index < 0) return;
+    clearTimeout(closeTimer);
+    clearDisplay();
     lb.classList.add('open');
     document.body.style.overflow = 'hidden';
+    checkAccess();
+    selectPhoto(index, 1);
   }
-  function closeLightbox() {
+
+  function clearDisplay() {
+    displayed = null;
+    frame.replaceChildren();
+    lbTitle.textContent = lbCounter.textContent = '';
+    delete lbFavBtn.dataset.file;
+    delete lbDlBtn.dataset.file;
+    markFavorite(lbFavBtn, false);
+    lbFavBtn.disabled = lbDlBtn.disabled = true;
+    lb.removeAttribute('aria-busy');
+    lbError.hidden = true;
+  }
+
+  function closeLightbox(immediate) {
+    clearTimeout(settleTimer);
+    settleTimer = lastStep = null;
+    selected = null;
+    nearby = [];
     lb.classList.remove('open');
     document.body.style.overflow = '';
     lbDlMenu.classList.remove('open');
     zoomCtrl.reset();
-    setTimeout(function () { if (!lb.classList.contains('open')) lbImg.src = ''; }, 350);
+    clearTimeout(closeTimer);
+    if (immediate === true) clearDisplay();
+    else closeTimer = setTimeout(function () {
+      clearDisplay();
+      syncImages();
+    }, 350);
+    syncImages();
   }
-  function updateLightbox() {
-    var list = activeList();
-    var photo = list[currentIndex];
-    if (!photo) return;
 
+  function selectPhoto(index, direction) {
+    if (!list.length || stopped) return;
+    // During a key repeat or a burst of taps, paint cache hits immediately
+    // but let the selection settle before requesting photos it may skip.
+    var now = performance.now();
+    clearTimeout(settleTimer);
+    settleTimer = null;
+    if (lastStep && now - lastStep < 60) {
+      settleTimer = setTimeout(function () {
+        settleTimer = null;
+        syncImages();
+      }, 60);
+    }
+    lastStep = now;
+    selected = list[index];
+    lbDlMenu.classList.remove('open');
+    lbError.hidden = true;
+    lb.setAttribute('aria-busy', 'true');
+    if (!displayed) {
+      var spinner = document.createElement('div');
+      spinner.className = 'pg-spinner';
+      frame.replaceChildren(spinner);
+    }
+
+    // Phase 2C's directional window. Avoid duplicate slots in short lists.
+    nearby = [];
+    for (var offset of [0, 1, -1, 2, 3, -2]) {
+      var pos = (index + direction * offset + list.length) % list.length;
+      var photo = list[pos];
+      if (!nearby.includes(photo)) nearby.push(photo);
+    }
+    var entry = images.get(selected);
+    if (entry) {
+      images.delete(selected);
+      if (entry.state !== 'failed') images.set(selected, entry); // Most recently used
+    }
+    syncImages();
+  }
+
+  // Commit the decoded pixels, caption and action targets together. While a
+  // request is pending, the previous frame stays interactive under its own name.
+  function displayPhoto(photo, img) {
+    lb.removeAttribute('aria-busy');
+    if (displayed === photo) return;
     zoomCtrl.reset();
-
-    lbImg.src = '';
-    lbImg.alt = photo.file;
-    lbImg.src = '/galleries/' + slug + '/social/' + encodeURIComponent(photo.file);
-    lbImg.onload = function () { zoomCtrl.onImageChange(); };
-
+    displayed = photo;
+    img.id = 'lbImg';
+    frame.replaceChildren(img);
     lbTitle.textContent = photo.file;
-    lbCounter.textContent = (currentIndex + 1) + ' / ' + list.length;
+    lbCounter.textContent = (list.indexOf(photo) + 1) + ' / ' + list.length;
+    lbFavBtn.dataset.file = lbDlBtn.dataset.file = photo.file;
+    lbFavBtn.disabled = lbDlBtn.disabled = false;
+    markFavorite(lbFavBtn, isFavorite(photo));
+    lbDlMenu.classList.remove('open');
+    zoomCtrl.onImageChange();
+  }
 
-    lbFavBtn.classList.toggle('active', isFavorite(photo));
-    lbFavBtn.dataset.file = photo.file;
-    lbDlBtn.dataset.file = photo.file;
+  function showImageError() {
+    lb.removeAttribute('aria-busy');
+    if (!displayed) frame.replaceChildren();
+    lbError.hidden = false;
   }
-  function prev() {
-    var list = activeList();
-    currentIndex = (currentIndex - 1 + list.length) % list.length;
-    updateLightbox();
+
+  function step(direction) {
+    if (!selected || stopped || !list.length) return;
+    selectPhoto((list.indexOf(selected) + direction + list.length) % list.length, direction);
   }
-  function next() {
-    var list = activeList();
-    currentIndex = (currentIndex + 1) % list.length;
-    updateLightbox();
-  }
+  function prev() { step(-1); }
+  function next() { step(1); }
 
   document.getElementById('lbClose').addEventListener('click', closeLightbox);
   document.getElementById('lbPrev').addEventListener('click', function (e) { e.stopPropagation(); prev(); });
@@ -527,19 +835,17 @@
   lb.addEventListener('click', function (e) { if (e.target === lb) closeLightbox(); });
 
   lbFavBtn.addEventListener('click', function () {
-    toggleFavorite(lbFavBtn.dataset.file);
-    lbFavBtn.classList.toggle('active');
-    updateFavCount();
+    if (selected && displayed && !lbFavBtn.disabled) toggleFavorite(displayed.file);
   });
 
   lbDlBtn.addEventListener('click', function (e) {
     e.stopPropagation();
-    lbDlMenu.classList.toggle('open');
+    if (selected && displayed && !lbDlBtn.disabled) lbDlMenu.classList.toggle('open');
   });
   lbDlMenu.addEventListener('click', function (e) {
     var btn = e.target.closest('button');
-    if (!btn) return;
-    downloadPhoto(lbDlBtn.dataset.file, btn.dataset.type);
+    if (!btn || !selected || !displayed || lbDlBtn.disabled || !lbDlMenu.classList.contains('open')) return;
+    downloadPhoto(displayed.file, btn.dataset.type);
     lbDlMenu.classList.remove('open');
   });
 
@@ -560,6 +866,11 @@
   /* ════════════════════════════════════════════════════════
      GO
   ════════════════════════════════════════════════════════ */
+  window.addEventListener('pagehide', stopGallery);
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) location.reload();
+  });
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
