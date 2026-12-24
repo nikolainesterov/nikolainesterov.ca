@@ -5,6 +5,7 @@
   "description": "Local script to create private client photo galleries for nikolainesterov.ca",
   "type": "commonjs",
   "scripts": {
+    "images": "node images.js",
     "thumbnails": "node thumbnails.js",
     "create-gallery": "node create-gallery.js",
     "update-gallery": "node update-gallery.js"

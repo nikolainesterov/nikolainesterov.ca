@@ -8,7 +8,9 @@
 
   <!-- ══ FAVICON — same line as all other pages ══ -->
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
-  <link rel="icon" type="image/png" href="..favicon.svg" /><!-- fallback for older browsers -->
+  <link rel="preload" href="../css/fonts/outfit-v15-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="../css/fonts/cormorant-garamond-v21-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="../css/fonts/cormorant-garamond-v21-italic-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="../css/main.css" />
   <link rel="stylesheet" href="../css/pages.css" />
 </head>
@@ -46,14 +48,12 @@
   Recommended size: 1440×500px or wider, landscape orientation.
 ════════════════════════════════════════════════════════ -->
 <div class="event-hero" style="margin-top: 72px;">
-  <img src="../images/events/masters-recital-1/cover.jpg" alt="Master's Recital" />
-    <svg width="60" viewBox="0 0 60 60" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect x="5" y="30" width="50" height="6" rx="1" stroke="#c9a96e" stroke-width="0.8"/>
-      <path d="M15 30V18c0-8.284 6.716-15 15-15s15 6.716 15 15v12" stroke="#c9a96e" stroke-width="0.8"/>
-      <path d="M22 30V20a8 8 0 1 1 16 0v10" stroke="#c9a96e" stroke-width="0.8"/>
-      <rect x="24" y="36" width="12" height="18" rx="1" stroke="#c9a96e" stroke-width="0.8"/>
-    </svg>
-  </img>
+  <picture>
+    <source type="image/webp"
+            srcset="../images/site/recital-576.webp?v=769f484249b022c9c5222e26 576w, ../images/site/recital-768.webp?v=769f484249b022c9c5222e26 768w, ../images/site/recital-960.webp?v=769f484249b022c9c5222e26 960w, ../images/site/recital-1200.webp?v=769f484249b022c9c5222e26 1200w"
+            sizes="max(534px, 100vw)" />
+    <img src="../images/events/masters-recital-1/cover.jpg?v=769f484249b022c9c5222e26" width="1200" height="630" alt="Master's Recital" fetchpriority="high" />
+  </picture>
 </div>
 
 <!-- ═══ EVENT CONTENT ══════════════════════════════════════ -->
@@ -183,7 +183,9 @@
 
               LEAVE the placeholder in place until the video is ready.
             -->
-            <iframe width="560" height="315" src="https://www.youtube.com/embed/LuH-8sCpWDQ?si=XkZg7k0K0OxrdjBT" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+            <noscript class="deferred-embed">
+              <iframe loading="lazy" width="560" height="315" src="https://www.youtube.com/embed/LuH-8sCpWDQ?si=XkZg7k0K0OxrdjBT" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+            </noscript>
           </div>
         </div>
 
@@ -202,8 +204,13 @@
               Photos display in a 3-column grid at full size, 2-column on mobile.
             -->
             <div class="event-photo">
-                <img src="../images/events/masters-recital-1/photo-1.jpg" alt="..." />
-              </div>
+              <picture>
+                <source type="image/webp"
+                        srcset="../images/site/recital-photo-288.webp?v=ef0098f378a109a6bbd6e2da 288w, ../images/site/recital-photo-432.webp?v=ef0098f378a109a6bbd6e2da 432w, ../images/site/recital-photo-648.webp?v=ef0098f378a109a6bbd6e2da 648w, ../images/site/recital-photo-864.webp?v=ef0098f378a109a6bbd6e2da 864w, ../images/site/recital-photo-1152.webp?v=ef0098f378a109a6bbd6e2da 1152w"
+                        sizes="(max-width: 640px) 60vw, (max-width: 1024px) 40vw, 260px" />
+                <img src="../images/events/masters-recital-1/photo-1.jpg?v=ef0098f378a109a6bbd6e2da" alt="..." width="1721" height="1079" loading="lazy" decoding="async" />
+              </picture>
+            </div>
             <!-- <div class="event-photo" style="display:flex;align-items:center;justify-content:center;background:var(--bg2);">
               <span style="font-size:0.7rem;color:var(--text-dim);letter-spacing:0.1em;text-transform:uppercase;">Photo 2</span>
             </div>
@@ -278,7 +285,9 @@
               referrerpolicy="no-referrer-when-downgrade">
             </iframe>
           -->
-          <iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2796.036722982053!2d-73.61123082372355!3d45.50933937107469!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x4cc919892bab456f%3A0xaea8188abc56afda!2sUniversity%20of%20Montreal%20-%20Faculty%20of%20Music!5e0!3m2!1sen!2sca!4v1779425377748!5m2!1sen!2sca" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <noscript class="deferred-embed">
+            <iframe title="Venue map" src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d2796.036722982053!2d-73.61123082372355!3d45.50933937107469!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x4cc919892bab456f%3A0xaea8188abc56afda!2sUniversity%20of%20Montreal%20-%20Faculty%20of%20Music!5e0!3m2!1sen!2sca!4v1779425377748!5m2!1sen!2sca" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          </noscript>
         </div>
 
         <!-- Directions link -->
@@ -321,6 +330,7 @@
 <!-- ═══ SCRIPTS ═══════════════════════════════════════════ -->
 <script src="../js/nav.js"></script>
 <script src="../js/reveal.js"></script>
+<script src="../js/event-embeds.js"></script>
 
 </body>
 </html>

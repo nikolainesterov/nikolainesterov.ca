@@ -10,8 +10,8 @@
         {{from_name}}  {{from_email}}  {{subject}}  {{message}}
    4. Go to Account → API Keys → copy your Public Key
    5. Paste all three values into the CONFIG object below.
-   6. Load the EmailJS SDK in your HTML (already included in contact form):
-      <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+   6. Configure reCAPTCHA v2 verification in the EmailJS template.
+      The browser loads both services when the visitor interacts with the form.
 
 ──────────────────────────────────────────────────────────── */
 
@@ -21,20 +21,6 @@ var EMAILJS_CONFIG = {
   templateId:  'template_qfev1j7'
 };
 
-/* ── reCAPTCHA callbacks — must be global (referenced in HTML) ── */
-
-// Called automatically by reCAPTCHA once the user checks the box
-window.nnCaptchaSuccess = function () {
-  sendForm();
-};
-
-// Called if the token expires before the form is submitted
-window.nnCaptchaExpired = function () {
-  showMsg('Verification expired — please try again.', true);
-  setLoading(false);
-};
-
-/* ─────────────────────────────────────────────────────────── */
 (function () {
   'use strict';
 
@@ -44,16 +30,101 @@ window.nnCaptchaExpired = function () {
   var captchaContainer;
 
   var isLocalhost = window.location.hostname === 'localhost' ||
-                    window.location.hostname === '127.0.0.1';
+                    window.location.hostname === '127.0.0.1' ||
+                    window.location.hostname === '[::1]' ||
+                    window.location.protocol === 'file:';
 
   if (!form) return;
 
   submitBtn        = form.querySelector('.form-submit');
   captchaContainer = document.getElementById('captchaContainer');
 
-  /* ── Init EmailJS ── */
-  if (!isLocalhost && typeof emailjs !== 'undefined') {
-    emailjs.init({ publicKey: EMAILJS_CONFIG.publicKey });
+  var emailReady;
+  var emailClient;
+  var captchaReady;
+  var captchaAttempt = 0;
+  var pendingLoads = new Set();
+  var retryLoading;
+  var widgetId;
+  var needsReset = false;
+  var busy = false;
+  var awaitingCaptcha = false;
+
+  // The Google bootstrap script can finish before the widget API is ready.
+  // A slow download is still usable. Only fail on a network error or explicit retry.
+  function loadScript(src, callbackName) {
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      function ready() {
+        pendingLoads.delete(fail);
+        resolve();
+      }
+      function fail() {
+        pendingLoads.delete(fail);
+        if (callbackName) window[callbackName] = function () {};
+        script.remove();
+        reject(new Error('Unable to load contact form service'));
+      }
+      pendingLoads.add(fail);
+      if (callbackName) window[callbackName] = ready;
+      else script.onload = ready;
+      script.onerror = fail;
+      script.async = true;
+      script.src = src;
+      document.head.appendChild(script);
+    });
+  }
+
+  function prepareServices() {
+    if (!emailReady) {
+      emailReady = loadScript('https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js')
+        .then(function () {
+          emailClient = window.emailjs;
+          emailClient.init({ publicKey: EMAILJS_CONFIG.publicKey });
+        })
+        .catch(function (err) { emailReady = null; throw err; });
+    }
+    if (!captchaReady) {
+      // A late callback from a cancelled request must not resolve the next attempt.
+      var callback = 'nnCaptchaReady' + (++captchaAttempt);
+      captchaReady = loadScript('https://www.google.com/recaptcha/api.js?onload=' + callback + '&render=explicit', callback)
+        .catch(function (err) { captchaReady = null; throw err; });
+    }
+    return Promise.all([emailReady, captchaReady]);
+  }
+
+  async function waitForServices() {
+    // Keep waiting by default. If a script stalls silently, a visitor can restart
+    // only the pending downloads. Never retry an actual email delivery here.
+    var retry;
+    do {
+      retry = false;
+      setLoading(true, 'Loading…');
+      var timer = setTimeout(function () {
+        showMsg('Still loading. You can wait, retry, or email info@nikolainesterov.ca.', false);
+        submitBtn.textContent = 'Retry loading';
+        submitBtn.disabled = false;
+        retryLoading = function () {
+          retry = true;
+          pendingLoads.forEach(function (cancel) { cancel(); });
+        };
+      }, 30000);
+      try {
+        await prepareServices();
+      } catch (err) {
+        if (!retry) throw err;
+      } finally {
+        clearTimeout(timer);
+        retryLoading = null;
+      }
+    } while (retry);
+  }
+
+  if (!isLocalhost) {
+    form.addEventListener('focusin', function () {
+      // A valid submission below also loads the services if focus was skipped.
+      prepareServices().catch(function () { /* Retry on submit. */ });
+    }, { once: true });
   }
 
   /* ── Validate fields only (no captcha check here) ── */
@@ -79,16 +150,17 @@ window.nnCaptchaExpired = function () {
   }
 
   /* ── UI helpers ── */
-  window.showMsg = function (text, isError) {
+  function showMsg(text, isError) {
     if (!msgEl) return;
     msgEl.textContent = text;
     msgEl.className   = 'form-message show' + (isError ? ' error' : '');
-  };
-  window.setLoading = function (on) {
+  }
+  function setLoading(on, label) {
+    busy = on;
     if (!submitBtn) return;
     submitBtn.disabled    = on;
-    submitBtn.textContent = on ? 'Sending…' : 'Send Message';
-  };
+    submitBtn.textContent = on ? label : 'Send Message';
+  }
   function hideMsg() {
     if (!msgEl) return;
     msgEl.className = 'form-message';
@@ -105,77 +177,87 @@ window.nnCaptchaExpired = function () {
     });
   }
 
-  /* ── Phase 2: actually send the email ── */
-  window.sendForm = function () {
-    // Guard both form submissions and the reCAPTCHA success callback.
+  function verificationFailed() {
+    awaitingCaptcha = false;
+    // Reset on the visitor's next attempt, not in a loop on a failed connection.
+    needsReset = true;
+    showMsg('Verification expired or failed. Press Send Message to try again.', true);
+  }
+
+  async function sendVerified() {
+    if (isLocalhost || busy || !awaitingCaptcha) return;
+    awaitingCaptcha = false;
+    var token = grecaptcha.getResponse(widgetId);
+    if (!token) return verificationFailed();
+    // A visitor can edit the form while the challenge is open.
+    if (!validate()) return;
+
+    setLoading(true, 'Sending…');
+    var params = {
+      from_name:  form.querySelector('[name="from_name"]').value.trim(),
+      last_name:  (form.querySelector('[name="last_name"]') || { value: '' }).value.trim(),
+      from_email: form.querySelector('[name="from_email"]').value.trim(),
+      subject:    (form.querySelector('[name="subject"]') || { value: 'Website Enquiry' }).value,
+      message:    form.querySelector('[name="message"]').value.trim(),
+      'g-recaptcha-response': token
+    };
+
+    try {
+      await emailClient.send(EMAILJS_CONFIG.serviceId, EMAILJS_CONFIG.templateId, params);
+      showMsg("Your message has been sent. I'll be in touch soon!", false);
+      form.reset();
+      captchaContainer.style.maxHeight = '0';
+      captchaContainer.style.marginBottom = '0';
+      setTimeout(function () {
+        if (!awaitingCaptcha) captchaContainer.style.display = 'none';
+      }, 400);
+    } catch (err) {
+      showMsg('Something went wrong. Please email me directly at info@nikolainesterov.ca', true);
+    } finally {
+      setLoading(false);
+      grecaptcha.reset(widgetId);
+    }
+  }
+
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    if (retryLoading) return retryLoading();
+    if (busy) return;
+    hideMsg();
+    if (!validate()) return;
     if (isLocalhost) {
       showMsg('Local preview only. No email was sent.', false);
       return;
     }
 
-    if (typeof emailjs === 'undefined') {
-      showMsg('EmailJS SDK not loaded. Please check your script tag.', true);
+    try {
+      await waitForServices();
+      if (!validate()) return;
+      showCaptcha();
+      if (widgetId === undefined) {
+        var widget = captchaContainer.querySelector('.g-recaptcha');
+        widgetId = grecaptcha.render(widget, {
+          sitekey: widget.dataset.sitekey,
+          theme: widget.dataset.theme,
+          callback: sendVerified,
+          'expired-callback': verificationFailed,
+          'error-callback': verificationFailed
+        });
+      } else if (needsReset) {
+        grecaptcha.reset(widgetId);
+        needsReset = false;
+      }
+      awaitingCaptcha = true;
+    } catch (err) {
+      showMsg('Could not load the contact form. Please try again or email info@nikolainesterov.ca.', true);
       return;
+    } finally {
+      setLoading(false);
     }
 
-    setLoading(true);
-
-    var params = {
-      from_name:  form.querySelector('[name="from_name"]').value.trim(),
-      last_name:  (form.querySelector('[name="last_name"]') || { value: '' }).value.trim(),
-      from_email: form.querySelector('[name="from_email"]').value.trim(),
-      subject:    (form.querySelector('[name="subject"]')  || { value: 'Website Enquiry' }).value,
-      message:    form.querySelector('[name="message"]').value.trim()
-    };
-
-    emailjs.send(EMAILJS_CONFIG.serviceId, EMAILJS_CONFIG.templateId, params)
-      .then(function () {
-        showMsg("Your message has been sent. I'll be in touch soon!", false);
-        form.reset();
-        /* Hide captcha again after success */
-        if (captchaContainer) {
-          captchaContainer.style.maxHeight  = '0';
-          captchaContainer.style.marginBottom = '0';
-          setTimeout(function () {
-            captchaContainer.style.display = 'none';
-            if (!isLocalhost && typeof grecaptcha !== 'undefined') {
-              grecaptcha.reset();
-            }
-          }, 400);
-        }
-        setLoading(false);
-      })
-      .catch(function (err) {
-        console.error('EmailJS error:', err);
-        showMsg('Something went wrong. Please email me directly at info@nikolainesterov.ca', true);
-        if (!isLocalhost && typeof grecaptcha !== 'undefined') grecaptcha.reset();
-        setLoading(false);
-      });
-  };
-
-  /* ── Phase 1: Submit button clicked ── */
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    hideMsg();
-
-    if (!validate()) return;
-
-    /* Local previews validate the fields and show a notice without CAPTCHA. */
-    if (isLocalhost) {
-      sendForm();
-      return;
-    }
-
-    /* Check if captcha is already verified */
-    if (typeof grecaptcha !== 'undefined' && grecaptcha.getResponse().length > 0) {
-      /* Already verified — send immediately */
-      sendForm();
-      return;
-    }
-
-    /* Captcha not yet completed — show it and prompt the user */
-    showCaptcha();
+    if (grecaptcha.getResponse(widgetId)) return sendVerified();
     showMsg('Please verify you are not a robot, then your message will send automatically.', false);
   });
+  submitBtn.disabled = false;
 
 })();

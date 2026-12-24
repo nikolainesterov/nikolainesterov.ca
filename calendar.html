@@ -6,7 +6,9 @@
   <title>Calendar — Nikolai Nesterov</title>
   <meta name="description" content="Upcoming performances and past events — Nikolai Nesterov, pianist based in Calgary, Alberta.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="icon" type="image/png" href="favicon.svg" /><!-- fallback for older browsers -->
+  <link rel="preload" href="css/fonts/outfit-v15-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-italic-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="css/pages.css" />
   <style>
@@ -150,6 +152,9 @@
   </div>
 </section>
 
+<!-- Fill the active tab before the footer enters the layout. -->
+<script src="js/calendar.js?v=d9bc6087fc30a5e5c1f03ac5"></script>
+
 <!-- ═══ FOOTER ════════════════════════════════════════════ -->
 <footer id="footer">
   <div class="footer-logo">Nikolai <span>Nesterov</span></div>
@@ -165,42 +170,6 @@
 <!-- ═══ SCRIPTS ═══════════════════════════════════════════ -->
 <script src="js/nav.js"></script>
 <script src="js/reveal.js"></script>
-<script src="js/calendar.js"></script>
-
-<script>
-  /* ── Wire up tab switching & counts directly in page
-     (calendar.js populates grids; this handles UI) ── */
-  document.querySelectorAll('.cal-tab').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('.cal-tab').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.cal-panel').forEach(p => p.classList.remove('active'));
-      btn.classList.add('active');
-      var panel = document.getElementById('calPanel-' + btn.dataset.tab);
-      if (panel) panel.classList.add('active');
-    });
-  });
-</script>
-
-<script>
-  /* ── Restore tab from URL hash (#past or #upcoming) ── */
-  (function () {
-    var hash = window.location.hash.replace('#', ''); // 'past' or 'upcoming'
-    if (hash === 'past' || hash === 'upcoming') {
-      // Deactivate all tabs and panels
-      document.querySelectorAll('.cal-tab').forEach(function (b) {
-        b.classList.remove('active');
-      });
-      document.querySelectorAll('.cal-panel').forEach(function (p) {
-        p.classList.remove('active');
-      });
-      // Activate the correct one
-      var btn   = document.querySelector('.cal-tab[data-tab="' + hash + '"]');
-      var panel = document.getElementById('calPanel-' + hash);
-      if (btn)   btn.classList.add('active');
-      if (panel) panel.classList.add('active');
-    }
-  })();
-</script>
 
 </body>
 </html>

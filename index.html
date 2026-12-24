@@ -7,11 +7,15 @@
   <meta name="description" content="Pianist, piano and theory teacher, and photographer based in Calgary, Alberta. Offering private lessons, performances, recordings, and photography.">
   <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="icon" type="image/png" href="favicon.svg" /><!-- fallback for older browsers -->
+  <link rel="preload" href="css/fonts/outfit-v15-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-italic-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" as="image" type="image/webp" media="(max-aspect-ratio: 2/3)" href="images/site/hero-narrow-640.webp?v=56b5ca0df80d15ba952b39ac" fetchpriority="high" />
+  <link rel="preload" as="image" type="image/webp" media="(aspect-ratio > 2/3)"
+        imagesrcset="images/site/hero-960.webp?v=56b5ca0df80d15ba952b39ac 960w, images/site/hero-1104.webp?v=56b5ca0df80d15ba952b39ac 1104w, images/site/hero-1280.webp?v=56b5ca0df80d15ba952b39ac 1280w"
+        imagesizes="max(100vw, 136.03vh, 925px)" fetchpriority="high" />
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="css/home.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
-  <script src="https://www.google.com/recaptcha/api.js" async defer></script>
   <style>
     /* Scale reCAPTCHA to fit narrow screens */
     @media (max-width: 400px) {
@@ -58,15 +62,14 @@
   <!-- Fallback gradient background (always visible) -->
   <div class="hero-bg-fallback"></div>
 
-  <!--
-    HERO PHOTO: Replace the src below with your performance photo.
-    Recommended: a high-contrast photo (you at the piano, stage lighting).
-    The overlay will handle darkening. Suggested size: 1920×1080px or wider.
-  -->
-  <div class="hero-bg-img-wrap">
-    <img src="images/hero/hero.jpg" alt=""
+  <!-- npm run images updates these sources and the matching preload. -->
+  <picture class="hero-bg-img-wrap">
+    <source type="image/webp" media="(max-aspect-ratio: 2/3)" srcset="images/site/hero-narrow-640.webp?v=56b5ca0df80d15ba952b39ac" />
+    <source type="image/webp" srcset="images/site/hero-960.webp?v=56b5ca0df80d15ba952b39ac 960w, images/site/hero-1104.webp?v=56b5ca0df80d15ba952b39ac 1104w, images/site/hero-1280.webp?v=56b5ca0df80d15ba952b39ac 1280w"
+            sizes="max(100vw, 136.03vh, 925px)" />
+    <img src="images/hero/hero.jpg?v=56b5ca0df80d15ba952b39ac" width="1280" height="941" alt="" fetchpriority="high"
          onerror="this.parentElement.style.display='none'" />
-  </div>
+  </picture>
 
   <div class="hero-overlay"></div>
   <div class="hero-lines"></div>
@@ -97,18 +100,13 @@
       <!-- Portrait -->
       <div class="about-portrait reveal">
         <div class="portrait-accent-tl"></div>
-        <div class="portrait-frame">
-          <!--
-            YOUR PHOTO: replace with
-            <img src="images/about/portrait.jpg" alt="Nikolai Nesterov" />
-          -->
-          <img src="images/about/portrait.jpg" alt="Nikolai Nesterov" />
-            <svg viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="40" cy="28" r="16" stroke="#c9a96e" stroke-width="0.8"/>
-              <path d="M10 72c0-16.569 13.431-30 30-30s30 13.431 30 30" stroke="#c9a96e" stroke-width="0.8"/>
-            </svg>
-          </img>
-        </div>
+        <picture class="portrait-frame" style="display:block;">
+          <source type="image/webp"
+                  srcset="images/gallery/site/portrait-384.webp?v=590cb1b6a5e9d13f32459542 384w, images/gallery/site/portrait-512.webp?v=590cb1b6a5e9d13f32459542 512w, images/gallery/site/portrait-768.webp?v=590cb1b6a5e9d13f32459542 768w"
+                  sizes="(max-width: 768px) calc(100vw - 3rem), (max-width: 1024px) calc(100vw - 5rem), min(473px, (100vw - 13rem) / 2.1)" />
+          <img src="images/about/portrait.jpg?v=590cb1b6a5e9d13f32459542" alt="Nikolai Nesterov" width="768" height="1024"
+               loading="lazy" decoding="async" fetchpriority="low" />
+        </picture>
         <div class="portrait-accent-br"></div>
       </div>
 
@@ -483,8 +481,6 @@
       </div>
 
       <!-- Contact Form (powered by EmailJS) -->
-
-      <!-- Contact Form (powered by EmailJS) -->
       <form class="contact-form reveal" id="contactForm" novalidate>
         <div class="form-row">
           <div class="form-group">
@@ -516,20 +512,19 @@
           <label class="form-label">Message</label>
           <textarea class="form-textarea" name="message" placeholder="Tell me a bit about your goals or questions…" required></textarea>
         </div>
-        <div class="form-message" id="formMessage"></div>
+        <div class="form-message" id="formMessage" role="status"></div>
 
         <!-- Google reCAPTCHA -->
         <div id="captchaContainer" style="display:none; margin-bottom:1rem;
              max-height:0; overflow:visible; transition:max-height 0.4s ease, margin 0.4s ease;">
           <div class="g-recaptcha"
                data-sitekey="6LdiaPcsAAAAAKJT6uSJX7dYJXjqT6fj_jpTrZ8C"
-               data-theme="dark"
-               data-callback="nnCaptchaSuccess"
-               data-expired-callback="nnCaptchaExpired">
+               data-theme="dark">
           </div>
         </div>
 
-        <button type="submit" class="form-submit">Send Message</button>
+        <!-- Enable only after the JS handler can prevent a native form submission. -->
+        <button type="submit" class="form-submit" disabled>Send Message</button>
       </form>
 
     </div>
@@ -550,11 +545,9 @@
 </footer>
 
 <!-- ═══ SCRIPTS ═══════════════════════════════════════════ -->
-<!-- EmailJS SDK — insert your Public Key below after initialising in contact.js -->
-<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
 <script src="js/nav.js"></script>
 <script src="js/reveal.js"></script>
-<script src="js/contact.js"></script>
+<script src="js/contact.js?v=2"></script>
 
 </body>
 </html>

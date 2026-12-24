@@ -6,9 +6,15 @@
   <title>Photography — Nikolai Nesterov</title>
   <meta name="description" content="Photography portfolio by Nikolai Nesterov — landscape, portrait, concert, urban, and street photography from Calgary and beyond.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="icon" type="image/png" href="favicon.svg" /><!-- fallback for older browsers -->
+  <link rel="preload" href="css/fonts/outfit-v15-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-italic-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="css/photography.css" />
+  <style>
+    /* Reserve space until the first grid is built so the footer never jumps. */
+    #galleryPanels:empty { min-height: 100vh; }
+  </style>
 </head>
 <body>
 
@@ -55,9 +61,7 @@
 </div>
 
 <!-- ═══ GALLERY PANELS ════════════════════════════════════ -->
-<div id="galleryPanels">
-  <!-- Built by gallery.js — one panel per category -->
-</div>
+<div id="galleryPanels"></div>
 
 <!-- ═══ LIGHTBOX ══════════════════════════════════════════ -->
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer">
@@ -96,7 +100,7 @@
 <script src="js/nav.js"></script>
 <script src="js/reveal.js"></script>
 <script src="js/lightbox-zoom.js"></script>
-<script src="js/gallery-thumbnails.js"></script>
+<script src="js/gallery-thumbnails.js?v=e8e9521e8825616476473b35"></script>
 <script src="js/gallery.js"></script>
 
 </body>

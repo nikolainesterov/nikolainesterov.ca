@@ -11,7 +11,7 @@
         title: 'My Photo Title',
         caption: 'Place, AB' }
 
-   3. Save this file and run from the site root: node scripts/thumbnails.js
+   3. Save this file and run from the site root: npm run images
       Include the generated js/gallery-thumbnails.js and WebPs with the originals.
 ──────────────────────────────────────────────────────────── */
 
@@ -159,6 +159,12 @@ var GALLERY_DATA = {
   var gridWidth;
   var thumbnails = window.GALLERY_THUMBNAILS || {};
   var imageObserver;
+
+  // A replacement keeps its filename but gets a fresh browser cache key.
+  function originalUrl(photo) {
+    var meta = thumbnails[photo.src];
+    return meta ? photo.src + '?v=' + meta.id : photo.src;
+  }
 
   // Only the current panel can start requests. Defer even setting srcset until
   // a tile approaches the viewport, since native lazy loading can fetch far ahead.
@@ -373,7 +379,7 @@ var GALLERY_DATA = {
         img.addEventListener('load', hideSpinner, { once: true });
         img.addEventListener('error', function () {
           if (img.hasAttribute('srcset') && wrap.isConnected) {
-            img.src = item.photo.src;
+            img.src = originalUrl(item.photo);
             img.removeAttribute('srcset');
             return;
           }
@@ -533,7 +539,7 @@ var GALLERY_DATA = {
     lbImg.alt = photo.title || '';
     lbImg.fetchPriority = 'high';
     lbImg.onload = function () { zoomCtrl.onImageChange(); };
-    lbImg.src = photo.src;
+    lbImg.src = originalUrl(photo);
     if (lbTitle)   lbTitle.textContent   = photo.title    || '';
     if (lbMeta)    lbMeta.textContent    = photo.caption || '';
     if (lbCounter) lbCounter.textContent =

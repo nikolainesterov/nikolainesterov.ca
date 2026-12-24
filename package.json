@@ -1,0 +1,7 @@
+{
+  "name": "nikolai-nesterov",
+  "private": true,
+  "scripts": {
+    "images": "node scripts/images.js"
+  }
+}

@@ -6,7 +6,9 @@
   <title>Recording Services — Nikolai Nesterov</title>
   <meta name="description" content="Professional audio and video recording services for musicians, competitions, auditions, and applications — Nikolai Nesterov, Calgary AB.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="icon" type="image/png" href="favicon.svg" /><!-- fallback for older browsers -->
+  <link rel="preload" href="css/fonts/outfit-v15-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="css/fonts/cormorant-garamond-v21-italic-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="css/pages.css" />
   <style>
@@ -83,20 +85,13 @@
       <!-- Image column -->
       <div class="recording-image reveal">
         <div class="rec-accent-tl"></div>
-        <!--
-          RECORDING PHOTO:
-          Replace this placeholder with:
-          <img src="images/about/recording.jpg" alt="Recording setup" />
-        -->
-        <img src="images/about/recording-photo.jpg" alt="Recording setup" >
-          <svg width="80" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="40" cy="32" r="14" stroke="#c9a96e" stroke-width="0.8"/>
-            <path d="M28 32c0 6.627 5.373 12 12 12s12-5.373 12-12" stroke="#c9a96e" stroke-width="0.8"/>
-            <path d="M40 44v10M34 54h12" stroke="#c9a96e" stroke-width="0.8"/>
-            <rect x="14" y="14" width="16" height="24" rx="2" stroke="#c9a96e" stroke-width="0.8"/>
-            <path d="M14 36h16M18 18v16" stroke="#c9a96e" stroke-width="0.6"/>
-          </svg>
-        </img>
+        <picture>
+          <source media="(min-width: 1025px)" type="image/webp" srcset="images/site/recording-960.webp?v=2b06e352035f94db7110dd73" />
+          <source type="image/webp"
+                  srcset="images/site/recording-384.webp?v=2b06e352035f94db7110dd73 384w, images/site/recording-576.webp?v=2b06e352035f94db7110dd73 576w, images/site/recording-768.webp?v=2b06e352035f94db7110dd73 768w, images/site/recording-960.webp?v=2b06e352035f94db7110dd73 960w"
+                  sizes="(max-width: 768px) calc(103vw - 3rem), calc(103vw - 5rem)" />
+          <img src="images/about/recording-photo.jpg?v=2b06e352035f94db7110dd73" width="1458" height="1166" alt="Recording setup" fetchpriority="high" />
+        </picture>
         <div class="rec-accent-br"></div>
       </div>
 
