@@ -10,7 +10,7 @@ const pictures = [
   ['portrait', 'about/portrait.jpg', [384, 512, 768, 1024, 1440], ['index.html']],
   ['bio', 'about/landscape.jpg', [384, 768, 1024, 1440, 2160], ['bio.html']],
   ['recording', 'about/recording-photo.jpg', [384, 576, 768, 960, 1280, 1600], ['recording.html']],
-  ['recital', 'events/masters-recital-1/cover.jpg', [576, 768, 960, 1200, 1600, 1920, 2560], recitals],
+  ['recital', 'events/masters-recital-1/cover.jpg', [576, 768, 960, 1200, 1600, 1920, 2560], ['events/masters-recital-1.html']],
   ['peaks', 'events/peaks+prairies 5th anniversary/cover.jpg', [576, 800, 1080], []],
   ['recital-photo', 'events/masters-recital-1/photo-1.jpg', [288, 432, 648, 864, 1152], recitals]
 ];
@@ -50,7 +50,7 @@ function updatePage(html, file, name, photo, urls, narrow) {
     if (desktop) return attribute(tag, 'srcset', urls.at(-1).url);
     tag = attribute(tag, preload ? 'imagesrcset' : 'srcset', srcset);
     if (name === 'hero') tag = attribute(tag, preload ? 'imagesizes' : 'sizes', heroSizes);
-    if (name === 'recital') {
+    if (name === 'recital' || (name === 'recital-photo' && file === 'events/masters-recital-2.html')) {
       const vw = Math.max(100, Math.ceil(100 * ratio / 3));
       tag = attribute(tag, 'sizes', 'max(' + Math.ceil(280 * ratio) + 'px, ' + vw + 'vw)');
     }
@@ -118,7 +118,7 @@ async function generate({ original, targets, variant, update, updateScript, read
     for (const file of files) {
       pages.set(file, updatePage(pages.get(file) ?? read(file), file, name, photo, urls, narrow));
     }
-    if (name === 'recital' || name === 'peaks') {
+    if (name === 'recital' || name === 'recital-photo' || name === 'peaks') {
       // The detailed recital cover needs at least 768px when available.
       const cards = name === 'recital' ? sizes.filter(w => w >= Math.min(width, 768)) : sizes;
       covers[src] = { name, id, widths: cards, width, height };

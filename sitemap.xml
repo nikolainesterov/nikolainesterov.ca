@@ -20,7 +20,7 @@
   <!-- Calendar -->
   <url>
     <loc>https://nikolainesterov.ca/calendar.html</loc>
-    <lastmod>2026-05-23</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -41,7 +41,15 @@
     <priority>0.6</priority>
   </url>
 
-  <!-- Event: Master's Recital -->
+  <!-- Event: Master's Recital II -->
+  <url>
+    <loc>https://nikolainesterov.ca/events/masters-recital-2.html</loc>
+    <lastmod>2026-12-24</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.5</priority>
+  </url>
+
+  <!-- Event: Master's Recital I -->
   <url>
     <loc>https://nikolainesterov.ca/events/masters-recital-1.html</loc>
     <lastmod>2026-05-24</lastmod>
