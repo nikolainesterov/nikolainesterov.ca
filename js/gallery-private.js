@@ -10,7 +10,7 @@
      - lightbox with per-photo download menu (Social / Original) + favorite
      - "Download All" modal linking directly to pre-built ZIPs
      - Favorites stored in localStorage, filterable via toolbar toggle
-     - Expiry check against gallery.json "expires" field
+     - Worker-enforced expiry (HTTP 410), with fallback for the original Worker
 ──────────────────────────────────────────────────────────── */
 
 (function () {
@@ -23,7 +23,6 @@
 
   /* ── State ── */
   var slug          = null;
-  var galleryData   = null;
   var photos        = [];       // enriched photo objects with _w/_h
   var currentIndex  = 0;
   var showFavsOnly  = false;
@@ -36,38 +35,39 @@
     var params = new URLSearchParams(window.location.search);
     slug = params.get('g');
 
-    if (!slug) {
+    if (!slug || !/^[A-Za-z0-9_-]+$/.test(slug)) {
       showState('pgNotFound');
       return;
     }
 
     favKey = 'nn-gallery-favs-' + slug;
 
-    fetch('/galleries/' + encodeURIComponent(slug) + '/gallery.json', { cache: 'no-store' })
+    fetch('/galleries/' + slug + '/gallery.json', { cache: 'no-store' })
       .then(function (res) {
-        if (!res.ok) throw new Error('not found');
-        return res.json();
-      })
-      .then(function (data) {
-        galleryData = data;
-
-        /* Expiry check */
-        if (data.expires) {
-          var expiryDate = new Date(data.expires + 'T23:59:59');
-          if (new Date() > expiryDate) {
-            showState('pgExpired');
-            return;
+        if (res.status === 410) return showState('pgExpired');
+        if (res.status === 404) return showState('pgNotFound');
+        if (!res.ok) throw new Error('Gallery unavailable');
+        return res.json().then(function (data) {
+          // During rollout or rollback only. The new Worker owns the cutoff.
+          if (data.expires && res.headers.get('X-Gallery-Expiry') !== 'enforced') {
+            var today = new Intl.DateTimeFormat('sv-SE', {
+              timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+            if (today > data.expires) return showState('pgExpired');
           }
-        }
-
-        renderGallery(data);
+          renderGallery(data);
+        });
       })
       .catch(function () {
+        var state = document.getElementById('pgNotFound');
+        state.querySelector('.pg-state-title').textContent = 'Gallery temporarily unavailable';
+        state.querySelector('.pg-state-sub').textContent = 'Please try again in a few minutes.';
         showState('pgNotFound');
       });
   }
 
   function showState(id) {
+    document.getElementById('pgHero').style.display = 'none';
     ['pgLoading', 'pgNotFound', 'pgExpired'].forEach(function (s) {
       var el = document.getElementById(s);
       if (el) el.style.display = (s === id) ? 'flex' : 'none';
@@ -78,7 +78,14 @@
      RENDER HERO + TOOLBAR + GRID
   ════════════════════════════════════════════════════════ */
   function renderGallery(data) {
-    document.body.setAttribute('data-gallery', slug);
+    // Match legacy crop overrides without putting client links in public CSS.
+    if (window.crypto && window.crypto.subtle) {
+      window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(slug)).then(function (hash) {
+        document.body.dataset.galleryHash = Array.from(new Uint8Array(hash), function (b) {
+          return b.toString(16).padStart(2, '0');
+        }).join('');
+      });
+    }
     document.getElementById('pgLoading').style.display = 'none';
     document.getElementById('pgYear').textContent = new Date().getFullYear();
 
@@ -164,7 +171,7 @@
     };
     heroImg.onerror = finish;
 
-    heroImg.src = '/galleries/' + slug + '/' + data.hero;
+    heroImg.src = '/galleries/' + slug + '/' + encodeURIComponent(data.hero);
 
     /* Safety net — never let a slow/broken hero block the gallery
        from loading forever. */
@@ -189,7 +196,7 @@
         done();
       };
       probe.onerror = function () { p._w = 3; p._h = 2; done(); };
-      probe.src = '/galleries/' + slug + '/social/' + p.file;
+      probe.src = '/galleries/' + slug + '/social/' + encodeURIComponent(p.file);
     });
   }
 
@@ -254,7 +261,7 @@
           'width:' + imgW + 'px; height:' + Math.floor(rowH) + 'px; background:var(--surface);';
 
         var img = document.createElement('img');
-        img.src = '/galleries/' + slug + '/social/' + photo.file;
+        img.src = '/galleries/' + slug + '/social/' + encodeURIComponent(photo.file);
         img.alt = photo.file;
         img.loading = 'lazy';
         img.draggable = false;
@@ -268,11 +275,11 @@
         actions.className = 'pg-item-actions';
         actions.innerHTML =
           '<button class="pg-item-btn pg-fav-btn' + (isFavorite(photo) ? ' active' : '') + '" ' +
-            'data-file="' + photo.file + '" title="Save to favorites">' +
+            'title="Save to favorites">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">' +
               '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/>' +
             '</svg></button>' +
-          '<button class="pg-item-btn pg-grid-download-btn" data-file="' + photo.file + '" title="Download">' +
+          '<button class="pg-item-btn pg-grid-download-btn" title="Download">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">' +
               '<path d="M12 3v13m0 0-4-4m4 4 4-4M4 21h16"/>' +
             '</svg></button>';
@@ -280,12 +287,15 @@
         var downloadMenu = document.createElement('div');
         downloadMenu.className = 'pg-grid-download-menu';
         downloadMenu.innerHTML =
-          '<button data-type="social" data-file="' + photo.file + '">Social Media</button>' +
-          '<button data-type="original" data-file="' + photo.file + '">Original Resolution</button>';
+          '<button data-type="social">Social Media</button>' +
+          '<button data-type="original">Original Resolution</button>';
 
         wrap.appendChild(img);
         wrap.appendChild(actions);
         wrap.appendChild(downloadMenu);
+        wrap.querySelectorAll('button').forEach(function (button) {
+          button.dataset.file = photo.file;
+        });
         rowEl.appendChild(wrap);
       });
 
@@ -403,7 +413,7 @@
   ════════════════════════════════════════════════════════ */
   function downloadPhoto(file, type) {
     var folder = (type === 'original') ? 'original' : 'social';
-    var url = '/galleries/' + slug + '/' + folder + '/' + file + '?download=1';
+    var url = '/galleries/' + slug + '/' + folder + '/' + encodeURIComponent(file) + '?download=1';
     var a = document.createElement('a');
     a.href = url;
     a.download = file;
@@ -490,7 +500,7 @@
 
     lbImg.src = '';
     lbImg.alt = photo.file;
-    lbImg.src = '/galleries/' + slug + '/social/' + photo.file;
+    lbImg.src = '/galleries/' + slug + '/social/' + encodeURIComponent(photo.file);
     lbImg.onload = function () { zoomCtrl.onImageChange(); };
 
     lbTitle.textContent = photo.file;

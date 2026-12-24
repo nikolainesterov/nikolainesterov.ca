@@ -52,7 +52,7 @@ window.nnCaptchaExpired = function () {
   captchaContainer = document.getElementById('captchaContainer');
 
   /* ── Init EmailJS ── */
-  if (typeof emailjs !== 'undefined') {
+  if (!isLocalhost && typeof emailjs !== 'undefined') {
     emailjs.init({ publicKey: EMAILJS_CONFIG.publicKey });
   }
 
@@ -107,6 +107,12 @@ window.nnCaptchaExpired = function () {
 
   /* ── Phase 2: actually send the email ── */
   window.sendForm = function () {
+    // Guard both form submissions and the reCAPTCHA success callback.
+    if (isLocalhost) {
+      showMsg('Local preview only. No email was sent.', false);
+      return;
+    }
+
     if (typeof emailjs === 'undefined') {
       showMsg('EmailJS SDK not loaded. Please check your script tag.', true);
       return;
@@ -154,7 +160,7 @@ window.nnCaptchaExpired = function () {
 
     if (!validate()) return;
 
-    /* Localhost — skip captcha entirely, send straight away */
+    /* Local previews validate the fields and show a notice without CAPTCHA. */
     if (isLocalhost) {
       sendForm();
       return;

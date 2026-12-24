@@ -21,8 +21,8 @@
   width: 100%; height: 100%; object-fit: cover;
   object-position: center 30%;
 }
-/* Custom hero crop for a specific gallery — add one line per gallery that needs it */
-body[data-gallery="taryn-tyler-ootzhakp"] .pg-hero-bg img {
+/* Preserve the existing custom crop without publishing a passwordless link. */
+body[data-gallery-hash="66c98dfe8dcded61266c238b64a999714d3a58c1d2d16e6b09f4abcc05aab2e9"] .pg-hero-bg img {
   object-position: center 50%;
 }
 .pg-hero-overlay {

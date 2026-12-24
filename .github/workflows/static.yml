@@ -33,11 +33,17 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      # Publish only the static site. Never include worker/ (including the backup),
+      # scripts/, local tools, or credentials in the Pages artifact.
+      - name: Collect website files
+        run: |
+          mkdir -p _site/gallery
+          cp -R *.html favicon.svg sitemap.xml css documents events images js _site/
+          cp gallery/index.html gallery/hero-placeholder.jpg _site/gallery/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
-          path: '.'
+          path: '_site'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
