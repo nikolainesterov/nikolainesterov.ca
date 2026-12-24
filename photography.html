@@ -14,6 +14,20 @@
   <style>
     /* Reserve space until the first grid is built so the footer never jumps. */
     #galleryPanels:empty { min-height: 100vh; }
+
+    /* Keep the same gesture target and opening animation across image swaps. */
+    #lbFrame {
+      position: absolute; inset: 0;
+      transform: scale(0.95);
+      transition: transform 0.4s var(--ease);
+      touch-action: none; user-select: none;
+    }
+    .lightbox.open #lbFrame { transform: scale(1); }
+    #lbFrame img, #lbFrame canvas {
+      display: block; width: 100%; height: 100%;
+      transform: none; transition: none; pointer-events: none;
+      box-shadow: 0 24px 80px rgba(0,0,0,0.7);
+    }
   </style>
 </head>
 <body>
@@ -69,7 +83,7 @@
     <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
   </button>
   <div class="lb-img-wrap">
-    <img id="lbImg" src="" alt="" />
+    <div id="lbFrame"></div>
   </div>
   <div class="lb-caption">
     <div class="lb-title" id="lbTitle"></div>
@@ -101,7 +115,7 @@
 <script src="js/reveal.js"></script>
 <script src="js/lightbox-zoom.js"></script>
 <script src="js/gallery-thumbnails.js?v=e8e9521e8825616476473b35"></script>
-<script src="js/gallery.js"></script>
+<script src="js/gallery.js?v=2c"></script>
 
 </body>
 </html>

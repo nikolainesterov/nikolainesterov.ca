@@ -435,6 +435,7 @@ var GALLERY_DATA = {
   ════════════════════════════════════════════════════════ */
   function showPanel(key) {
     if (key === activeKey) return;
+    if (lb && lb.classList.contains('open')) closeLightbox();
     if (activeKey) {
       document.getElementById('panel-' + activeKey).classList.remove('active');
       document.getElementById('jgrid-' + activeKey).replaceChildren();
@@ -477,7 +478,7 @@ var GALLERY_DATA = {
      DISABLE RIGHT-CLICK SAVE
   ════════════════════════════════════════════════════════ */
   document.addEventListener('contextmenu', function (e) {
-    if (e.target.closest('.jg-item') || e.target.id === 'lbImg') {
+    if (e.target.closest('.jg-item, .lb-img-wrap')) {
       e.preventDefault();
     }
   });
@@ -486,14 +487,14 @@ var GALLERY_DATA = {
      LIGHTBOX
   ════════════════════════════════════════════════════════ */
   var lb        = document.getElementById('lightbox');
-  var lbImg     = document.getElementById('lbImg');
+  var lbFrame   = document.getElementById('lbFrame');
   var lbTitle   = document.getElementById('lbTitle');
   var lbMeta    = document.getElementById('lbMeta');
   var lbCounter = document.getElementById('lbCounter');
   var lbWrap    = lb ? lb.querySelector('.lb-img-wrap') : null;
 
   var zoomCtrl = (window.NNLightboxZoom && lbWrap)
-    ? window.NNLightboxZoom.attach(lbImg, lbWrap, {
+    ? window.NNLightboxZoom.attach(lbFrame, lbWrap, {
         onZoomChange: function (isZoomed) {
           lb.classList.toggle('zoomed-in', isZoomed);
         }
@@ -511,50 +512,234 @@ var GALLERY_DATA = {
     }
   });
  
+  // The front of this bounded list is the selection. Keep the actual Image
+  // nodes so revisiting a decoded original never assigns its protected URL again.
+  var nearby = [];
+  var displayed = null;
+  var preloadTimer, releaseTimer, closeTimer;
+  var pixelBudget = 16 * 1024 * 1024; // ~64 MiB RGBA, except for a larger selection
+
   function openLightbox(idx) {
     if (!lb || !currentPhotos.length) return;
+    clearTimeout(closeTimer);
+    clearTimeout(releaseTimer);
+    // A fast reopen can interrupt the previous close animation.
+    lbFrame.replaceChildren();
+    displayed = null;
     currentIndex = idx;
-    updateLightbox();
     lb.classList.add('open');
     document.body.style.overflow = 'hidden';
+    updateLightbox(0);
   }
- 
+
+  function cancel(entry, kind) {
+    var job = entry[kind];
+    if (job && !job.ready && !job.failed && !job.grid) job.img.removeAttribute('src');
+    entry[kind] = null;
+  }
+
   function closeLightbox() {
-    if (!lb) return;
     lb.classList.remove('open');
     document.body.style.overflow = '';
     zoomCtrl.reset();
-    setTimeout(function () {
-      if (!lb.classList.contains('open') && lbImg) lbImg.src = '';
+    clearTimeout(preloadTimer);
+    nearby = nearby.filter(function (entry) {
+      cancel(entry, 'preview');
+      if (entry.full && entry.full.ready) return true;
+      cancel(entry, 'full');
+      return false;
+    });
+    closeTimer = setTimeout(function () {
+      lbFrame.replaceChildren();
+      displayed = null;
     }, 350);
+    // Briefly retain decoded nodes for reopening, then release the whole window.
+    releaseTimer = setTimeout(function () { nearby = []; }, 20000);
   }
- 
-  function updateLightbox() {
+
+  function tileFor(entry) {
+    return document.querySelector('#galleryPanels .jg-item[data-idx="' + entry.index + '"] img');
+  }
+
+  function previewCanvas(img, title) {
+    // Drawing the already-selected srcset candidate avoids a second thumbnail
+    // request. Its naturalWidth may be density-corrected to the CSS tile width.
+    var candidate = img.currentSrc.match(/-(\d+)\.webp/);
+    var canvas = document.createElement('canvas');
+    canvas.width = candidate ? Number(candidate[1]) : img.naturalWidth;
+    canvas.height = Math.round(canvas.width * img.naturalHeight / img.naturalWidth);
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', title);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  function paintSelection() {
+    var entry = nearby[0];
     var photo = currentPhotos[currentIndex];
-    if (!photo || !lbImg) return;
+    var node;
+    if (entry.full.ready) {
+      node = entry.full.img;
+      if (lbFrame.firstChild === node) return;
+      node.id = 'lbImg';
+      node.alt = photo.title || '';
+    } else {
+      if (displayed === entry && lbFrame.querySelector('canvas')) return;
+      var tile = tileFor(entry);
+      var preview = tile && tile.complete && tile.naturalWidth ? tile :
+        entry.preview && entry.preview.ready && entry.preview.img;
+      if (preview) {
+        node = previewCanvas(preview, photo.title || '');
+      } else if (entry.full.failed && (entry.preview?.failed || !entry.meta)) {
+        node = document.createElement('span');
+        node.textContent = 'Photo unavailable';
+      } else if (lbFrame.firstChild) {
+        // A rapid jump can outrun even the grid. Keep the last picture and its
+        // own caption together until the first pixels of the new one are ready.
+        return;
+      } else {
+        // Opening a tile before its thumbnail has arrived.
+        node = document.createElement('div');
+        node.className = 'jg-loading';
+        node.setAttribute('aria-label', 'Loading photo');
+        node.innerHTML = '<span></span><span></span><span></span>';
+      }
+    }
 
-    zoomCtrl.reset();
-
-    lbImg.src = '';
-    lbImg.alt = photo.title || '';
-    lbImg.fetchPriority = 'high';
-    lbImg.onload = function () { zoomCtrl.onImageChange(); };
-    lbImg.src = originalUrl(photo);
-    if (lbTitle)   lbTitle.textContent   = photo.title    || '';
-    if (lbMeta)    lbMeta.textContent    = photo.caption || '';
-    if (lbCounter) lbCounter.textContent =
-      (currentIndex + 1) + ' / ' + currentPhotos.length;
+    var w = entry.meta?.width || node.naturalWidth || node.width || 900;
+    var h = entry.meta?.height || node.naturalHeight || node.height || 600;
+    // Same natural-size cap and 88vw × 84vh fit as the original lightbox.
+    lbWrap.style.width = 'min(' + w + 'px, 88vw, ' + (84 * w / h) + 'vh)';
+    lbWrap.style.aspectRatio = w + ' / ' + h;
+    lbFrame.replaceChildren(node);
+    displayed = entry;
+    lbTitle.textContent = photo.title || '';
+    lbMeta.textContent = photo.caption || '';
+    lbCounter.textContent = (currentIndex + 1) + ' / ' + currentPhotos.length;
+    zoomCtrl.onImageChange();
   }
- 
+
+  function startImage(entry, kind, url, grid) {
+    // The Worker requires Sec-Fetch-Dest: image for protected originals.
+    var img = grid || new Image();
+    var job = { img: img, grid: !!grid };
+    entry[kind] = job;
+    if (!grid) {
+      img.decoding = 'async';
+      img.fetchPriority = entry === nearby[0] ? 'high' : 'low';
+      img.src = url;
+    }
+
+    function settled(ok) {
+      // A cancelled request can finish after a reversal, close or reopen.
+      if (entry[kind] !== job || !nearby.includes(entry) || !lb.classList.contains('open')) return;
+      job.ready = ok;
+      job.failed = !ok;
+      if (kind === 'full' && ok) cancel(entry, 'preview');
+      pump();
+    }
+    img.decode().then(function () { settled(true); }, function () { settled(false); });
+  }
+
+  function pending(job) {
+    return job && !job.ready && !job.failed;
+  }
+
+  function pump() {
+    var selected = nearby[0];
+    if (!selected || !lb.classList.contains('open')) return;
+    if (!selected.full) startImage(selected, 'full', selected.url);
+    paintSelection();
+
+    // Only one small fallback at a time, and only for tiles that aren't loaded.
+    // Borrow a pending grid request instead of starting a competing download.
+    if (!nearby.some(function (e) { return pending(e.preview); })) {
+      // While the original downloads, limit fallback work to the next swipe
+      // in either direction. Defer the rest until the selection is ready.
+      var candidates = pending(selected.full) ? nearby.slice(0, 3) : nearby;
+      for (var entry of candidates) {
+        if (entry !== selected && preloadTimer) break;
+        if (entry.preview || !entry.meta || (entry.full && entry.full.ready)) continue;
+        var tile = tileFor(entry);
+        if (tile && tile.complete && tile.naturalWidth) continue;
+        if (tile && tile.hasAttribute('src') && !tile.complete) {
+          if (entry !== selected) continue;
+          tile.loading = 'eager';
+          startImage(entry, 'preview', null, tile);
+        } else {
+          var meta = entry.meta;
+          startImage(entry, 'preview', 'images/gallery/thumbnails/' + meta.id + '-' + meta.widths[0] + '.webp');
+        }
+        break;
+      }
+    }
+
+    // Serialize speculative originals. A navigation can promote the active one
+    // or start a high-priority selection without waiting for speculation.
+    if (preloadTimer || nearby.some(function (e) { return pending(e.full); })) return;
+    var nextEntry = nearby.find(function (e) { return !e.full; });
+    if (nextEntry) startImage(nextEntry, 'full', nextEntry.url);
+  }
+
+  function updateLightbox(direction) {
+    var count = currentPhotos.length;
+    var windowPhotos = [];
+    var pixels = 0;
+    // In tiny albums keep the previous selection on a step instead of
+    // cancelling its download to prefetch the last unseen photograph.
+    var offsets = direction && count <= 3 ? [0, -1] :
+      [0, 1, -1, 2, 3, -2].slice(0, Math.max(1, count - 1));
+    for (var offset of offsets) {
+      var index = (currentIndex + offset * (direction || 1) + count) % count;
+      var photo = currentPhotos[index];
+      var meta = thumbnails[photo.src];
+      pixels += meta ? meta.width * meta.height : pixelBudget;
+      if (offset && pixels > pixelBudget) break;
+      var url = originalUrl(photo);
+      if (windowPhotos.some(function (e) { return e.url === url; })) continue;
+      var entry = nearby.find(function (e) { return e.url === url; }) || { url: url, meta: meta };
+      entry.index = index;
+      windowPhotos.push(entry);
+    }
+    nearby.forEach(function (entry) {
+      if (windowPhotos.includes(entry)) return;
+      cancel(entry, 'full');
+      cancel(entry, 'preview');
+    });
+    nearby = windowPhotos;
+    // Keep at most one other in-flight original and give the selection first
+    // access to the preview slot. Never cancel a borrowed grid download.
+    var retained = false;
+    var selected = nearby[0];
+    var needsPreview = !(selected.full && selected.full.ready) &&
+      !(selected.preview && selected.preview.ready) && !tileFor(selected)?.naturalWidth;
+    nearby.forEach(function (entry, i) {
+      if (pending(entry.full)) {
+        if (i && retained) cancel(entry, 'full');
+        else {
+          entry.full.img.fetchPriority = i ? 'low' : 'high';
+          if (i) retained = true;
+        }
+      }
+      if (i && needsPreview && pending(entry.preview)) cancel(entry, 'preview');
+    });
+    if (selected.full && selected.full.failed) selected.full = null;
+    if (selected.preview && selected.preview.failed) selected.preview = null;
+    zoomCtrl.reset();
+    clearTimeout(preloadTimer);
+    preloadTimer = setTimeout(function () { preloadTimer = null; pump(); }, 60);
+    pump();
+  }
+
   function prev() {
     currentIndex = (currentIndex - 1 + currentPhotos.length) % currentPhotos.length;
-    updateLightbox();
+    updateLightbox(-1);
   }
   function next() {
     currentIndex = (currentIndex + 1) % currentPhotos.length;
-    updateLightbox();
+    updateLightbox(1);
   }
- 
+
   if (lb) {
     var btnClose = document.getElementById('lbClose');
     var btnPrev  = document.getElementById('lbPrev');
